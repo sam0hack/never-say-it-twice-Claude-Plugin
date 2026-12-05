@@ -46,11 +46,16 @@ def deny_reason(r, how):
     said = ' ("{}")'.format(_quote(src.get("quote"))) if src.get("quote") else ""
     where = " in {}:{}".format(src["file"], src.get("line")) if src.get("file") else ""
     breaks_before = [s for s in r.get("strike_log") or [] if s.get("signal") == "violation"]
+    if r.get("kind") == "dead-end":
+        origin = "Learned: {}, when `{}` failed in this project".format(
+            (r.get("when") or "")[:10], src.get("command") or r.get("stem"))
+    else:
+        origin = "Agreed: {} by {}{}{}".format((r.get("when") or "")[:10], r.get("who"), where, said)
     lines = [
         "twice: blocked by {} ({})".format(r["id"], how),
         "Rule:   {}".format(r.get("what")),
         "Why:    {}".format(r.get("why")),
-        "Agreed: {} by {}{}{}".format((r.get("when") or "")[:10], r.get("who"), where, said),
+        origin,
     ]
     if breaks_before:
         lines.append("Broken: {} time(s) before (last {})".format(
