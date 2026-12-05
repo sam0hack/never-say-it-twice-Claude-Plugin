@@ -177,7 +177,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(v.stdout.decode().strip(), "twice " + VERSION)
             s = subprocess.run([twice, "status"], stdout=subprocess.PIPE, cwd=str(repo), timeout=10)
             self.assertEqual(s.returncode, 0)
-            self.assertIn("0 records", s.stdout.decode())
+            self.assertIn("(0 rules)", s.stdout.decode())
         finally:
             shutil.rmtree(str(repo), ignore_errors=True)
 
