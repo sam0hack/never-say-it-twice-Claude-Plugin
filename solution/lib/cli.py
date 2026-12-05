@@ -23,6 +23,8 @@ KNOWN_TASKS = ("edit", "commit", "push", "test", "build", "install", "deploy", "
 KNOWN_TOOLS = ("Bash",) + FILE_TOOLS
 ORIGINS = ("user", "correction", "instruction-file")
 SIGNALS = ("restated", "correction")
+ADD_FIELDS = ("what", "why", "quote", "scope", "always", "breaks", "until", "supersedes", "distinct",
+              "origin", "source_file", "source_line")
 SIMILARITY = 0.5
 _TOO_BROAD_PATHS = frozenset(("*", "**", "**/*", "/**", ".", "./", "/", "*/**"))
 _INNOCUOUS_COMMANDS = ("ls", "pwd", "echo hi", "git status", "cat README.md", "git diff")
@@ -182,10 +184,19 @@ def build_rule(root, data):
     """Turn Claude's JSON into a ledger record. Raises Invalid with a fixable message."""
     if not isinstance(data, dict):
         raise Invalid("the input must be one JSON object (see `twice add --help`)")
+    unknown_keys = sorted(set(data) - set(ADD_FIELDS))
+    if unknown_keys:
+        raise Invalid("unknown field(s) {}; the fields are: {}".format(
+            ", ".join(unknown_keys), ", ".join(ADD_FIELDS)))
     warnings = []  # type: List[str]
     what = _str(data, "what", max_len=200)
     why = _str(data, "why")
-    quote = _str(data, "quote", max_len=600)
+    quote = _str(data, "quote", required=False, max_len=600)
+    if not quote:
+        spotted = session.pending(root, session.last_session(root)) or {}
+        quote = spotted.get("prompt")
+        if not quote:
+            raise Invalid("`quote` is required: the user's own words (see `twice add --help`)")
     origin = data.get("origin") or "user"
     if origin not in ORIGINS:
         raise Invalid("`origin` must be one of: " + ", ".join(ORIGINS))
@@ -329,6 +340,7 @@ def cmd_add(root, args):
     if old:
         ledger.append(root, {"kind": "supersede", "old": old, "new": stored["id"],
                              "reason": "replaced by a newer agreement"})
+    session.resolve_pending(root, session.last_session(root))
     _print_kept(stored, old, warnings)
     return 0
 
@@ -356,6 +368,7 @@ def cmd_confirm(root, args):
         raise Invalid("{} is {}; revive it first (twice revive {} \"why\")".format(rid, states[rid]["status"], rid))
     s, promoted = ledger.add_strike(root, rid, args.signal, who=paths.user_name(root),
                                     detail=" ".join(args.note) if args.note else None)
+    session.resolve_pending(root, session.last_session(root))
     print("twice: {} signal on {} (\"{}\"), {} so far".format(args.signal, rid, s["what"], s["strikes"]))
     b = describe_breaks(s.get("breaks"))
     if promoted:
@@ -368,7 +381,10 @@ def cmd_confirm(root, args):
 
 
 def cmd_skip(root, args):
-    ledger.append(root, {"kind": "skip", "reason": " ".join(args.reason), "session": session.last_session(root)})
+    sid = session.last_session(root)
+    spotted = session.resolve_pending(root, sid) or {}
+    ledger.append(root, {"kind": "skip", "reason": " ".join(args.reason), "session": sid,
+                         "candidate": spotted.get("prompt")})
     print("twice: noted, nothing kept.")
     return 0
 
@@ -408,6 +424,7 @@ def cmd_learn(root, args):
     if previous:
         ledger.append(root, {"kind": "supersede", "old": previous["id"], "new": stored["id"],
                              "reason": "lesson updated"})
+    session.resolve_pending(root, session.last_session(root))
     print("twice learned {}: {}".format(stored["id"], lesson))
     print("  why: {}{}".format(why, " · instead: " + fix if fix else ""))
     if stem:
