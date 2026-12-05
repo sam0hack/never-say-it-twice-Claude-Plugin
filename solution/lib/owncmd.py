@@ -104,5 +104,8 @@ def is_own_command(command):
 
 def is_malformed_write(command):
     # type: (object) -> bool
-    """A twice write call in a shape we won't auto-allow (so we can say how to fix it)."""
-    return isinstance(command, str) and not is_own_command(command) and bool(_TWICE_WRITE.search(command))
+    """A twice write call in a shape we won't auto-allow (so we can say how to fix it).
+    `--help` only reads, so `twice learn --help | head` is left to the normal permission rules."""
+    if not isinstance(command, str) or re.search(r"\stwice\s+\w+\s+(--help|-h)\b|^twice\s+\w+\s+(--help|-h)\b", command):
+        return False
+    return not is_own_command(command) and bool(_TWICE_WRITE.search(command))
