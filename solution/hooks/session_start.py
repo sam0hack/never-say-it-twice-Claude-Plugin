@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lib import VERSION, hookio, instructions, ledger, paths, recall, render, session, sweep  # noqa: E402
+from lib import VERSION, hookio, instructions, ledger, paths, recall, render, session, sweep, written  # noqa: E402
 
 DECAY_SESSIONS = 10
 
@@ -25,6 +25,7 @@ DECAY_SESSIONS = 10
 def main(event):
     root = paths.find_root(event.get("cwd"))
     sid = event.get("session_id")
+    imported = written.sync(root)
     has_ledger = paths.ledger_path(root).is_file()
     report = sweep.run(root) if has_ledger else {"retired": [], "stale": []}
     if has_ledger:
@@ -41,7 +42,16 @@ def main(event):
         "twice skill shows how; `twice add --help` lists the fields). `twice list` shows what is kept."
         .format(VERSION, memory))
 
+    if imported["added"]:
+        new = [states[i] for i in imported["added"] if i in states]
+        parts.append("twice now enforces these lines from the project's instruction files: breaking one once "
+                     "confirms it, and the next attempt is blocked.\n" + "\n".join(
+                         "- {}:{} {} [{}]".format(r["source"]["file"], r["source"]["line"], r["what"], r["id"])
+                         for r in new))
     changed = sweep.describe(report)
+    if imported["retired"]:
+        changed.append("- {} written rule(s) stopped being enforced: their line was edited or removed".format(
+            len(imported["retired"])))
     if changed:
         parts.append("twice: since the last session\n" + "\n".join(changed))
 
@@ -55,7 +65,7 @@ def main(event):
 
     if has_ledger and event.get("source") == "compact":
         st = session.load(root, sid)
-        again = [r for r in live if r["id"] in set(st.get("shown") or [])
+        again = [r for r in live if r["id"] in set(st.get("shown") or []) and r.get("origin") != "instruction-file"
                  and not r.get("always") and not (r.get("scope") or {}).get("paths")]
         if again:
             parts.append(recall.block(again, "twice: rules shown earlier in this session (repeated after "
@@ -77,6 +87,8 @@ def main(event):
         notice.append("{} rule(s) went stale".format(len(report["stale"])))
     if stale_lines:
         notice.append("{} instruction line(s) look stale".format(len(stale_lines)))
+    if imported["added"]:
+        notice.append("now enforcing {} written rule(s) from your instruction files".format(len(imported["added"])))
     return hookio.answer("SessionStart", context="\n\n".join(parts),
                          user_message="twice: " + "; ".join(notice) if notice else None)
 
