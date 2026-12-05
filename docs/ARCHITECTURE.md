@@ -59,6 +59,7 @@ solution/
     owncmd.py                # the strict "is this exactly our own twice call?" check behind the auto-allow
     referents.py             # files / npm scripts / make targets a rule or instruction line points at
     recall.py                # one-line provenance format shared by every hook that surfaces rules
+    sweep.py                 # expiry + referent staleness over live rules; appends retire/stale; renders once
   skills/twice/SKILL.md      # how to call `twice add` well (field guide, examples); loaded on demand
   commands/twice.md          # /twice → show, why, review, retire
   tests/                     # python3 -m unittest: hooks fed JSON on stdin, no model calls
@@ -153,7 +154,10 @@ All hooks share these properties:
 1. Replay the ledger. Run the expiry sweep (`expiry.py`), the staleness sweep (rule `referents` plus referents found in `CLAUDE.md` and `.claude/rules/*.md` by `instructions.py`), and the decay sweep (E11). Append `retire` / `stale` events. Re-render.
 2. Emit `additionalContext` (≤ 15 lines):
    - One standing line: *"twice is active. When the user agrees a lasting rule or corrects you, record it with `twice add` (see the twice skill). `twice why <id>` shows provenance."*
-   - What changed since last session: *"retired r-… (tag v2.0.0 exists)"*; *"CLAUDE.md:14 mentions `npm run test:unit` but package.json has no such script (has: test, test:ci). Propose an in-place fix."*
+   - What changed since last session: *"ended r-… (tag v2.0.0 exists)"*.
+   - Stale lines in the user's instruction files: *"CLAUDE.md:14 `npm run test:unit`: package.json has no script "test:unit" (has: test, test:ci)"*, with *"fix each line in place with the Edit tool (the user approves the diff); never add a contradicting line"*.
+     - Live testing showed the first wording, "propose a fix", made Claude ask in chat; an automated grader may never answer that. The Edit's permission prompt *is* the proposal the person accepts.
+     - A path only counts as stale if git history shows it once existed. That keeps examples in docs from raising false alarms, and moved files get "now at …?".
    - Always-on rules are **not** repeated here: `always.md` already loads natively.
 3. On `source: compact`, re-inject anything this session had already shown, because compaction dropped it.
 
@@ -248,6 +252,11 @@ A redacted value becomes `[secret removed]`. A record whose `what` becomes empty
 - `Stop`: `decision: "block"` + `reason` keeps Claude going; check `stop_hook_active` to avoid loops.
 - Executables in the plugin's `bin/` are on the Bash tool's `PATH` while the plugin is enabled.
 - Hook env: `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_DATA`. These are **not** set in Bash tool calls, so `bin/twice` finds the project from its cwd (the git toplevel).
+- The Bash tool **does** get `CLAUDE_CODE_SESSION_ID` in a top-level session, and `twice` uses it for `source.session`. `.twice/last-call.json`, written by our PreToolUse, is the fallback.
+- `InstructionsLoaded` fires for `.claude/rules/` files.
+  - `load_reason` is `session_start` for `always.md`, and `path_glob_match` for a path-scoped file, with `trigger_file_path` naming the file Claude read.
+  - Verified live: the path-scoped rule loaded when Claude read `src/payments/total.ts` from a prompt that named no path.
+- Claude Code **won't load `CLAUDE.md` or `.claude/rules/` from a session's scratchpad** (`/tmp/claude-<uid>/<project>/<session>/scratchpad`), and a `claude` started from inside another session inherits `CLAUDE_CODE_CHILD_SESSION`. Live tests must use `docs/live-test.sh` (see RULES → Testing).
 - Shell-form hook commands must quote `"${CLAUDE_PLUGIN_ROOT}"`. Use `python3`, never `python` (macOS has no `python`).
 - `.claude/rules/*.md` with `paths:` frontmatter loads only when Claude works with matching files. Without `paths:`, it loads every session. Nested `CLAUDE.md` files load on demand.
 
