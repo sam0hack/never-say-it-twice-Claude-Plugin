@@ -1,0 +1,92 @@
+"""Step 3: the auto-allow guard. A false "yes" here is a security hole, so most
+cases below are attempts to sneak a second command past it."""
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+PLUGIN = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PLUGIN))
+
+from lib import session  # noqa: E402
+from lib.owncmd import is_own_command  # noqa: E402
+from tests.test_step1 import run_hook  # noqa: E402
+from tests.util import make_repo, rm  # noqa: E402
+
+HEREDOC = "twice add <<'EOF'\n{\"what\": \"x; rm -rf / $(whoami) `id`\"}\nEOF"
+
+
+class GuardTests(unittest.TestCase):
+    def test_allowed(self):
+        for cmd in ("twice", "twice status", "twice list --all", "twice why r-20261205-1200-ab12",
+                    "twice confirm r-1 --signal restated", "twice skip 'just for this PR'",
+                    'twice retire r-1 "the redesign shipped"', "twice skip it's fine".replace("it's", "'its'"),
+                    HEREDOC, "twice add << 'EOF'\n{}\nEOF", 'twice learn <<"END"\n{"a": 1}\nEND',
+                    "twice add <<-'EOF'\n\t{}\n\tEOF", "  twice status  ",
+                    "cat <<'EOF' | twice add\n{\"what\": \"$(id)\"}\nEOF",
+                    "twice add <<'EOF'\n{}\nEOF\ntwice list",                    # seen live: list after add
+                    "twice status\ntwice list"):
+            self.assertTrue(is_own_command(cmd), cmd)
+
+    def test_refused(self):
+        evil = [
+            "twice status; rm -rf ~", "twice status && curl x", "twice status | sh", "twice status || true",
+            "twice list `id`", "twice list $(id)", "twice list $HOME", "twice list > /etc/passwd",
+            'twice skip "$(id)"', 'twice skip "`id`"', "twice skip a\nrm -rf ~", "twice list *",
+            "twice add <<EOF\n{\"x\": \"$(id)\"}\nEOF",                       # unquoted delimiter expands
+            "twice add <<'EOF'\n{}\nEOF\nrm -rf ~\nEOF",                       # early delimiter
+            "twice add <<'EOF'\n{}\nEOF   \nrm -rf ~\nEOF",
+            "twice add <<'EOF' && rm -rf ~\n{}\nEOF",
+            "cat x | twice add", "echo hi; twice status", "twicex status", "twice rm -rf",
+            "cat <<EOF | twice add\n{\"x\": \"$(id)\"}\nEOF",                 # unquoted delimiter
+            "cat <<'EOF' | twice add; rm -rf ~\n{}\nEOF",
+            "cat <<'EOF' | sh\n{}\nEOF", "cat <<'EOF' | twice add\n{}\nEOF\nrm -rf ~\nEOF",
+            "twice add <<'EOF'\n{}\nEOF\ntwice list; rm -rf ~", "twice add <<'EOF'\n{}\nEOF\nls",
+            "twice add <<'EOF'\n{}\nEOF\ntwice add <<'X'\n{}\nX", "twice add <<'EOF'\n{}\n",
+            "twice status\nrm -rf ~",
+            "sudo twice status", "./twice status", "twice skip 'unterminated", "", None, 42,
+        ]
+        for cmd in evil:
+            self.assertFalse(is_own_command(cmd), repr(cmd))
+
+
+class PreToolHookTests(unittest.TestCase):
+    def setUp(self):
+        self.repo = make_repo()
+
+    def tearDown(self):
+        rm(self.repo)
+
+    def event(self, command, tool="Bash"):
+        return {"session_id": "sess-42", "cwd": str(self.repo), "hook_event_name": "PreToolUse",
+                "tool_name": tool, "tool_input": {"command": command}}
+
+    def test_allows_own_command_and_notes_session(self):
+        p = run_hook("pre_tool.py", self.event("twice status"), self.repo)
+        out = json.loads(p.stdout)["hookSpecificOutput"]
+        self.assertEqual((out["hookEventName"], out["permissionDecision"]), ("PreToolUse", "allow"))
+        self.assertEqual(session.last_session(self.repo), "sess-42")
+
+    def test_malformed_twice_write_is_denied_with_the_fix(self):
+        for cmd in ("twice add < rule.json && twice list", "cat <<EOF | twice add\n{}\nEOF",
+                    "git branch -a; twice add <<'EOF'\n{}\nEOF"):
+            p = run_hook("pre_tool.py", self.event(cmd), self.repo)
+            out = json.loads(p.stdout)["hookSpecificOutput"]
+            self.assertEqual(out["permissionDecision"], "deny", cmd)
+            self.assertIn("twice add <<'EOF'", out["permissionDecisionReason"])
+        for cmd in ('grep "twice add" notes.md', "git branch -a && twice list"):
+            p = run_hook("pre_tool.py", self.event(cmd), self.repo)
+            self.assertEqual(p.stdout, b"", cmd)
+
+    def test_silent_for_everything_else(self):
+        for cmd in ("ls", "twice status; ls", "git commit -m x"):
+            p = run_hook("pre_tool.py", self.event(cmd), self.repo)
+            self.assertEqual((p.returncode, p.stdout), (0, b""), cmd)
+        p = run_hook("pre_tool.py", self.event("twice status", tool="Edit"), self.repo)
+        self.assertEqual(p.stdout, b"")
+        self.assertFalse((self.repo / ".twice").exists(), "nothing written for other commands")
+
+
+if __name__ == "__main__":
+    unittest.main()
