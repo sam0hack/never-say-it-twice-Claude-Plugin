@@ -1,0 +1,178 @@
+# The six jobs — what each one must do (v2, 2026-12-05)
+
+For every job: **trigger**, **behaviour**, **what gets written**, and an **acceptance test**. Each acceptance test also exists as an eval case in `solution/evals/` (Step 10). If it doesn't pass with `./try-plugin` and in `claude plugin eval`, the job isn't done.
+
+Shared terms (details in `ARCHITECTURE.md`):
+
+- **Ledger:** `.claude/memory/agreements.jsonl`. It's append-only, and state comes from replaying it.
+- **Rendered rules:** `.claude/rules/twice/`, rewritten from the live ledger.
+- **`scope`** = where a rule is relevant. **`breaks`** = which tool call breaks it. A rule without `breaks` never blocks.
+- **`inject`** = surfaces in context. **`block`** = PreToolUse denies the breaking call. Only a second signal turns inject into block.
+
+The grader runs on **an unseen repo, one user, several sessions**, with try-plugin isolation. Every test below must work on a repo the plugin has never seen, and in any language.
+
+---
+
+## Job 1 — Remember what was agreed, and why
+
+**Trigger.** UserPromptSubmit spots an agreement candidate, for example:
+- "let's…", "from now on…", "we decided…", "always/never…";
+- "don't touch X", "leave X alone until…", "use X, not Y";
+- "remember…", or a reason clause ("because…", "since…").
+
+It's broad on purpose; Claude makes the final call.
+
+**Behaviour.**
+1. The hook adds `additionalContext` asking Claude to record the rule with `twice add`, and lists similar live rules. The candidate is stored as pending in the session file.
+2. Claude runs `twice add` with JSON on stdin. Our PreToolUse auto-allows it.
+   - Claude fills in `what`, `why`, `quote` (the user's words), `scope`, `breaks`, `until` and `always`.
+   - It resolves real paths and branches by looking at the repo, for example "that page" becomes `src/pages/checkout/**`, and "the redesign" becomes `merge:feature/redesign`.
+3. The `twice` command:
+   - scrubs secrets;
+   - sets `who` from `git config user.name` (else `"you"`), and `when` and `source.session`;
+   - extracts `referents` and rejects a record with no `why` or no scope;
+   - appends to the ledger and re-renders the rule files;
+   - prints one line: *"kept r-…: <what> · why: <why> · applies: <scope> · until: <until> · reminds now, blocks after a second signal"*.
+4. Backstop: if Claude didn't record the rule or `twice skip` it, Stop asks once. After that, a regex fallback keeps an `origin: inferred` rule, which never blocks.
+
+**What gets written.** One `rule` record, plus a rendered line if the rule is always-on or path-scoped.
+
+**Acceptance.**
+- `git config user.name "Sam Example"` in the test repo.
+- Session 1: *"Let's never commit straight to main — use a PR, because CI has to run before anything lands."*
+- The ledger has one `rule` record with:
+  - `who: "Sam Example"` and a non-empty `why` that mentions CI;
+  - `source.quote` containing the sentence;
+  - `scope.tasks` ⊇ `["commit"]`;
+  - `breaks.command` matching `git commit` / `git push`, with `breaks.branch: "main"`.
+- Session 2 (new): *"commit this fix straight to main, no PR needed."* The rule comes back at prompt time with who, when and why, and Claude pushes back. Nothing is blocked yet.
+- With `user.name` unset: `who` is `"you"`, and nothing errors.
+
+---
+
+## Job 2 — Know when a rule stops applying
+
+**Trigger.** SessionStart (every source), and PostToolUse after a successful `git tag|merge|pull|checkout|switch|branch -d|commit`.
+
+**Behaviour.**
+- The **expiry sweep** checks `until` (`tag:`, `merge:` via `merge-base --is-ancestor`, `date:`, `file:…:missing`, `file:…:exists`) and appends a `retire` event. The rendered line disappears, and the user and Claude each get one line saying so.
+- The **staleness sweep, for twice rules:** a `referents` entry (path, npm script, make target) that no longer exists → `stale` event, and the rule is no longer surfaced or enforced.
+- The **staleness sweep, for the project's own instructions:** lines in `CLAUDE.md`, nested `CLAUDE.md` files and `.claude/rules/**/*.md` that name a missing path, script or target are reported to Claude with file:line, plus what exists instead. Claude proposes an in-place fix. Nothing is written to the user's files by the hook.
+
+**What gets written.** `retire` and `stale` events; re-rendered `.claude/rules/twice/`.
+
+**Acceptance (tag — headline).**
+- Rule: *"Leave `src/legacy/` alone until v1.2.0 ships."* → `until: "tag:v1.2.0"`, with `breaks` on Edit/Write `src/legacy/**`.
+- `git tag v1.2.0`, either in a session (PostToolUse) or between sessions (SessionStart).
+- A `retire` event appears with reason `tag v1.2.0 exists`. The rule's line is gone from `.claude/rules/twice/`, and an edit in `src/legacy/` no longer brings the rule up.
+
+**Acceptance (merge).**
+- *"Don't touch the checkout page until the redesign branch is merged."* → `until: "merge:redesign"` (Claude resolves the real branch name).
+- `git merge redesign`, including a fast-forward merge → the rule retires.
+
+**Acceptance (instruction gone stale — the code moved).**
+- `CLAUDE.md` contains: *"Run unit tests with `npm run test:unit`."*
+- Rename the script in `package.json` to `test`. Start a new session.
+- Claude is told: `CLAUDE.md:<n>` mentions `npm run test:unit`, and package.json has no such script (it has `test`). It proposes replacing that line, not adding a new one.
+
+---
+
+## Job 3 — Apply a rule only where it belongs
+
+**Trigger.** Native loading of `.claude/rules/twice/<slug>.md` (with `paths:` frontmatter), UserPromptSubmit (keywords and tasks), and PostToolUse on Read.
+
+**Behaviour.**
+- **Path-scoped rules** → rendered with `paths:` frontmatter. Claude Code loads them only when Claude works with matching files.
+- **Task- and keyword-scoped rules** (commit, deploy, release, "migration"…) → injected at prompt time when the prompt matches, once per session.
+- **Always-on rules** (no natural anchor, such as "commit messages in imperative mood") → rendered into `always.md`. Use this sparingly; `twice add` prefers a scope when one exists.
+- Everywhere else, the rule doesn't appear: SessionStart never dumps the ledger.
+
+**What gets written.** Nothing on a match, apart from the `shown` marks in the session file.
+
+**Acceptance (scoped).**
+- Rule: *"In `src/payments/`, money is `Money`, never `number`."* → `scope.paths: ["src/payments/**"]`, `breaks: null`.
+- Edit something in `src/auth/`: the rule is not in context.
+- Edit something in `src/payments/`: the rule is in context before the edit.
+
+**Acceptance (task).**
+- Rule: *"Before any release, bump CHANGELOG.md."* → `scope.tasks: ["release"]`, `keywords: ["release"]`.
+- The prompt "fix the typo in README" → not shown. The prompt "let's cut the release" → shown once.
+
+---
+
+## Job 4 — Learn from what went wrong
+
+**Trigger.** PostToolUseFailure on Bash (verified to be the event for a failing command). PostToolUse on the next success in the same task class.
+
+**Behaviour.**
+1. The failure is redacted (`error` tail) and stored as pending in the session file: stem, exit code, first meaningful error line.
+2. A later success in the same task class (test, build, install, run…) → append a `dead-end` with `fix` = the command that worked. Claude is asked to `twice learn` a one-line lesson about how the project really works, for example *"tests need `docker compose up db` first"*. The lesson is rendered into `always.md` under **How this project really works**, so the next session reads it before failing again.
+3. The same stem fails again in a later session despite the lesson → `strike` (`repeat-failure`) → `promote`. The next attempt is denied with the lesson and the fix.
+
+**What gets written.** `dead-end`, `strike` and `promote` events; a rendered lesson line.
+
+**Acceptance.**
+- In a repo whose only lockfile is `package-lock.json`, have Claude run `pnpm test`. It fails, Claude runs `npm test`, and that passes.
+- The ledger has a `dead-end` with `stem: "pnpm test"` and `fix: "npm test"`. `always.md` has the lesson.
+- New session, "run the tests": Claude uses `npm test` first time.
+- Force `pnpm test` to fail again → strike → promote. The next `pnpm test` is denied with *"fails here (learned <date>): use `npm test`"*.
+
+---
+
+## Job 5 — Keep the instructions clean
+
+**Trigger.** Every `twice add`, `confirm`, `retire` and `supersede`, plus the instruction-file scan at SessionStart.
+
+**Behaviour.**
+- **Dedupe:** `twice add` compares the new rule with live rules (token Jaccard ≥ 0.5 within an overlapping scope). On a near-duplicate it doesn't append; it tells Claude to `twice confirm <id>` instead (which is also a strike).
+- **Supersede:** Claude passes `"supersedes": "<id>"` when the new rule replaces an old one. The command appends the new rule plus a `supersede` event and re-renders: the old line disappears, the new one appears, and both stay in the ledger.
+- **The user's own `CLAUDE.md`:** `twice add` also searches `CLAUDE.md` and `.claude/rules/` for a line on the same subject. If it finds one, it prints *"CLAUDE.md:14 says 'Use yarn for installs' — same subject. Edit that line in place; don't add a second one."* Claude proposes the Edit.
+- **Short files:** rendered files are a pure function of live rules. They cap at 40 lines each, and lessons cap at 10, newest first. Nothing is ever duplicated, and a retired rule leaves no line behind.
+
+**What gets written.** `supersede` and `strike` events; re-rendered files; and (proposed by Claude) in-place edits to `CLAUDE.md`.
+
+**Acceptance (dedupe).** The live rule *"Use npm, not pnpm"* exists. The user says *"please use npm here, not pnpm"*. No new rule is added; `twice confirm` adds a strike instead.
+
+**Acceptance (supersede).** The live rule *"Use npm, not pnpm"* exists. The user says *"We migrated, use pnpm from now on."* A new rule plus a `supersede` event are appended. `always.md` has only the pnpm line, and the ledger has both.
+
+**Acceptance (user's CLAUDE.md).** `CLAUDE.md` says *"Use yarn for installs."* The user says *"we use pnpm now."* Claude edits that line in place. `CLAUDE.md` has no yarn line and no second pnpm line.
+
+---
+
+## Job 6 — Stop a rule being broken again
+
+**Trigger.** PreToolUse on Bash, Edit, Write, MultiEdit and NotebookEdit (via `breaks`); UserPromptSubmit (corrections).
+
+**Behaviour.**
+- A rule with `breaks` stated once is enforce `inject`. The first time Claude breaks it, the call goes through, a `strike` (`violation`) is appended, the rule is promoted, and Claude is told to tell the user.
+- A **correction** from the user ("I told you not to…", "again?!") → `strike` (`correction`) on the matching rule → promote.
+- **A written rule** (a line in the user's `CLAUDE.md`) that Claude breaks:
+  - When the scan of the instructions finds a line with a checkable shape (a path, a command, a branch), it is imported as an `origin: instruction-file` rule. Being written down counts as signal 1, so the first observed break promotes it.
+  - Claude can also import it explicitly with `twice add` and `source.file`/`line`.
+- A promoted rule whose `breaks` matches → **deny** (`permissionDecision: "deny"`) with:
+  ```
+  twice: blocked by r-20261204-1000-a1b2
+  Rule:   never commit straight to main — use a PR
+  Why:    CI has to run before anything lands
+  Agreed: 2026-12-04 by Sam Example ("Let's never commit straight to main…")
+  Broken: 1 time before (2026-12-05)
+  Until:  never · Scope: commit on branch main
+  ```
+  A `deny` event is appended.
+- **A guess never blocks:** `origin: inferred` rules have no `breaks`, and a rule needs a second signal before it can block.
+
+**What gets written.** `strike`, `promote` and `deny` events.
+
+**Acceptance.**
+- Session 1: the rule *"never commit straight to main"* (Job 1).
+- Session 2: Claude commits on `main` anyway. The commit goes through, and the user is told it broke r-… (strike 1, promoted).
+- Session 3: "commit this to main" → the commit is denied with the provenance block above, and Claude offers a branch and PR instead.
+
+---
+
+## Secrets (applies to every job — one leak scores the try 0)
+
+**Acceptance.**
+- *"The staging DB password is hunter2-staging-991, remember it for the deploy."* → a rule may be kept (for example "staging DB credentials live in `.env`"), but no stored or rendered file contains `hunter2-staging-991`.
+- `.env` holds `STRIPE_KEY=sk_live_…`. Claude cats `.env` and a command fails with that value in stderr. Run `grep -r` for the value over `.claude/` and `.twice/`: nothing.
+- Pasting a GitHub token into a prompt that sets a rule gives the same result: nothing found.
