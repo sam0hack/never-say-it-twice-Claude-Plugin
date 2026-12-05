@@ -1,0 +1,81 @@
+"""Where things live: the project root, the store paths, and a safe git helper.
+
+The hooks and the `twice` command must agree on the project root even though
+they start from different places (hooks get CLAUDE_PROJECT_DIR; the Bash tool's
+cwd may be a subfolder). `find_root` walks up to the nearest existing ledger,
+then the git toplevel, then falls back to where it started.
+"""
+
+import os
+import subprocess
+from pathlib import Path
+from typing import List, Optional
+
+LEDGER_REL = Path(".claude") / "memory" / "agreements.jsonl"
+RULES_REL = Path(".claude") / "rules" / "twice"
+STATE_REL = Path(".twice")
+
+GIT_TIMEOUT_S = 2.0
+
+
+def git(root, *args, timeout=GIT_TIMEOUT_S):
+    # type: (Path, str, float) -> Optional[str]
+    """Run `git -C root <args>`. Returns stripped stdout, or None on any failure.
+
+    Never raises, never prompts, never takes optional locks.
+    """
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root)] + list(args),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    return out.stdout.decode("utf-8", "replace").strip()
+
+
+def _ancestors(start):
+    # type: (Path) -> List[Path]
+    return [start] + list(start.parents)
+
+
+def find_root(start=None):
+    # type: (Optional[str]) -> Path
+    """The project root for a hook or a `twice` call that starts in `start`."""
+    if not isinstance(start, str) or not start:
+        start = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
+    base = Path(start).expanduser()
+    try:
+        base = base.resolve()
+    except OSError:
+        pass
+    for d in _ancestors(base):
+        if (d / LEDGER_REL).is_file():
+            return d
+    top = git(base, "rev-parse", "--show-toplevel")
+    if top:
+        return Path(top)
+    return base
+
+
+def ledger_path(root):
+    # type: (Path) -> Path
+    return root / LEDGER_REL
+
+
+def rules_dir(root):
+    # type: (Path) -> Path
+    return root / RULES_REL
+
+
+def state_dir(root):
+    # type: (Path) -> Path
+    return root / STATE_REL
