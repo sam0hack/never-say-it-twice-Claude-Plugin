@@ -12,6 +12,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+# The session that builds this plugin sets this; the tests mustn't inherit it.
+os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+
 _GIT_ENV = dict(os.environ, GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.invalid",
                 GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.invalid",
                 GIT_CONFIG_NOSYSTEM="1", HOME=tempfile.gettempdir())
