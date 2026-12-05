@@ -91,6 +91,7 @@ class AddTests(unittest.TestCase):
             (dict(COMMIT, until="when it's done"), "not understood"),
             (dict(COMMIT, until="date:2001-01-01"), "already true"),
             (dict(COMMIT, origin="robot"), "`origin` must be one of"),
+            ({"rule": "use pnpm", "source": "user", "scope": "project"}, "unknown field(s) rule, source"),
         ]
         for data, msg in cases:
             code, out, err = run(self.repo, ["add"], data)
