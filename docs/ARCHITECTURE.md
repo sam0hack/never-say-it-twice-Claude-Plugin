@@ -60,6 +60,8 @@ solution/
     referents.py             # files / npm scripts / make targets a rule or instruction line points at
     recall.py                # one-line provenance format shared by every hook that surfaces rules
     sweep.py                 # expiry + referent staleness over live rules; appends retire/stale; renders once
+    enforce.py               # breaks check per tool call: deny confirmed rules (provenance) / strike + promote
+    written.py               # import checkable lines from the user's CLAUDE.md as enforce-only rules (git blame)
   skills/twice/SKILL.md      # how to call `twice add` well (field guide, examples); loaded on demand
   commands/twice.md          # /twice → show, why, review, retire
   tests/                     # python3 -m unittest: hooks fed JSON on stdin, no model calls
@@ -136,6 +138,7 @@ solution/
 | `retire` | `ref`, `reason` (e.g. `until tag:v2.0.0 — tag exists`) | → retired |
 | `stale` | `ref`, `reason` (e.g. `package.json has no script "build:prod"`) | → stale (not surfaced, not enforced; listed by `twice review`). Never overrides retired or superseded |
 | `revive` | `ref`, `reason` | → live again (the user kept a stale or retired rule in `twice review`) |
+| `allow` | `ref`, `reason`, `who`, `session` | audit only. The user's one-session exception (`twice allow-once`). It is never auto-approved, so the user is always asked; the exception itself lives in the session file |
 | `deny` | `ref`, `tool`, `input_hash`, `when` | audit only |
 | `skip` | `candidate`, `reason` | audit only (Claude said a spotted sentence wasn't a lasting rule) |
 
