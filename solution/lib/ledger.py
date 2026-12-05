@@ -125,6 +125,8 @@ def can_block(state):
     """Only a rule with a checkable `breaks` pattern, from a real signal, may ever block."""
     if state.get("origin") == "inferred":
         return False
+    if state.get("kind") == "dead-end" and not (state.get("source") or {}).get("fix"):
+        return False  # a lesson blocks only when it can say what works instead
     b = state.get("breaks")
     if not isinstance(b, dict):
         return False
