@@ -28,6 +28,8 @@ except ImportError:  # pragma: no cover — not on Windows; the grader runs macO
 
 BASE_KINDS = ("rule", "dead-end")
 EVENT_KINDS = ("strike", "promote", "supersede", "retire", "stale", "revive", "deny", "skip")
+# Events that change what .claude/rules/twice/ shows: re-render after each one.
+RENDER_KINDS = frozenset(("rule", "dead-end", "promote", "supersede", "retire", "stale", "revive"))
 _DROP_RATIO = 0.5
 
 
@@ -59,13 +61,16 @@ def _text_ratio(record, root):
     return (masked / float(total) if total else 0.0), clean_what
 
 
-def append(root, record):
-    # type: (Path, Dict[str, Any]) -> Optional[Dict[str, Any]]
+def append(root, record, render=True):
+    # type: (Path, Dict[str, Any], bool) -> Optional[Dict[str, Any]]
     """Redact and append one record. Returns what was stored, or None if dropped.
 
     A rule or dead-end is dropped when its `what` is empty after redaction, or
     when more than half of its text was a secret: better to keep nothing than
     to keep something we aren't sure about.
+
+    After an event that changes what is shown, .claude/rules/twice/ is
+    re-rendered, so the rendered files can never drift from the ledger.
     """
     rec = dict(record)
     kind = rec.get("kind")
@@ -88,6 +93,9 @@ def append(root, record):
         finally:
             if fcntl is not None:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    if render and kind in RENDER_KINDS:
+        from lib import render as _render  # late import: render reads the ledger
+        _render.render(root)
     return clean
 
 
