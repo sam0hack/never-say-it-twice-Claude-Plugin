@@ -1,5 +1,8 @@
 {
-  "name": "never-say-it-twice",
+  "name": "twice",
   "version": "0.1.0",
-  "description": "My entry for the Never say it twice challenge."
+  "description": "Learns an agreement, returns it once when it matters, retires it when it stops being true, and blocks the command that would break it.",
+  "author": { "name": "sam0hack" },
+  "repository": "https://github.com/sam0hack/never-say-it-twice-Claude-Plugin",
+  "keywords": ["memory", "rules", "claude-md", "hooks", "provenance"]
 }
