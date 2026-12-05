@@ -71,6 +71,7 @@ def main(event):
                                             "request conflicts with one, say so before acting):"))
             st["shown"] = sorted(shown | {r["id"] for r in hits})
             changed = True
+            session.mark_used(root, [r["id"] for r in hits])
 
     if changed:
         session.save(root, sid, st)
