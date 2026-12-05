@@ -28,7 +28,12 @@ def main(event):
         memory = "{} record(s) in .claude/memory/agreements.jsonl".format(n)
     else:
         memory = "no agreements kept for this project yet"
-    context = "twice {} (project memory) is active: {}.".format(VERSION, memory)
+    context = (
+        "twice {} (project memory) is active: {}. When the user agrees a lasting rule for this "
+        "project, restates one, or corrects you, record it with the `twice` command, run as its own "
+        "Bash command (the twice skill shows how; `twice add --help` lists the fields). "
+        "`twice list` shows what is kept."
+    ).format(VERSION, memory)
     return hookio.answer("SessionStart", context=context)
 
 
