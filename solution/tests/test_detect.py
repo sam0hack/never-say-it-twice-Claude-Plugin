@@ -29,6 +29,13 @@ class ClassifyTests(unittest.TestCase):
                   "Our convention is snake_case for SQL columns."):
             self.assertEqual(self.kind(t), ("candidate", True), t)
 
+    def test_questions_are_never_insisted_on(self):
+        """Seen live: a question matched a strong pattern and the Stop hook pushed Claude to record it."""
+        for t in ("Without using any tools: which package manager must be used in this project, and why?",
+                  "Should we always use pnpm here?", "Do we never commit to main in this repo?"):
+            self.assertEqual(self.kind(t), ("candidate", False), t)
+        self.assertEqual(self.kind("What's the plan? From now on, always use pnpm."), ("candidate", True))
+
     def test_weak_agreements(self):
         for t in ("Please don't touch the config.", "Use npm, not pnpm.", "We use Postgres here.",
                   "FYI the integration tests need docker running."):
