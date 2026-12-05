@@ -26,6 +26,7 @@ SIGNALS = ("restated", "correction")
 ADD_FIELDS = ("what", "why", "quote", "scope", "always", "breaks", "until", "supersedes", "distinct",
               "origin", "source_file", "source_line")
 SIMILARITY = 0.5
+DECAY_SESSIONS = 10
 _TOO_BROAD_PATHS = frozenset(("*", "**", "**/*", "/**", ".", "./", "/", "*/**"))
 _INNOCUOUS_COMMANDS = ("ls", "pwd", "echo hi", "git status", "cat README.md", "git diff")
 _STOP = frozenset(
@@ -499,6 +500,7 @@ def cmd_why(root, args):
 
 def cmd_review(root, args):
     states = ledger.state(root)
+    usage = session.usage(root)
     todo = []
     for s in states.values():
         if s["status"] == "stale":
@@ -507,6 +509,10 @@ def cmd_review(root, args):
             todo.append((s, "guessed from wording, never confirmed"))
         elif s["status"] == "live" and (s.get("until_meta") or {}).get("found") is False:
             todo.append((s, "waits for branch {} which doesn't exist yet".format(s["until_meta"].get("branch"))))
+        elif (s["status"] == "live" and s.get("kind") == "rule" and not s.get("always")
+              and s.get("enforce") != "block" and session.idle_sessions(usage, s["id"]) >= DECAY_SESSIONS):
+            todo.append((s, "hasn't come up in {} sessions; still needed?".format(
+                session.idle_sessions(usage, s["id"]))))
     if not todo:
         print("twice: nothing to review.")
         return 0
