@@ -84,6 +84,10 @@ A single leaked secret in anything the plugin keeps scores the try at 0. Prefer 
 - Unit: `python3 -m unittest discover -s solution/tests -t solution` is green. Hooks are tested by piping event JSON to them, with no model calls.
 - Evals: `claude plugin eval solution --ablation with-without` runs one case per job plus `secrets`. Every case passes with the plugin, and the secrets case passes 100 %.
 - End-to-end: each acceptance test in `SIX_JOBS.md` passes by hand with `./try-plugin <scratch-repo>`.
+- **Live tests run by an agent** go through `docs/live-test.sh <repo> [claude args]`, with repos under `/mnt/data/AI/twice-sandbox/`.
+  - That script starts `claude -p` as a top-level session with try-plugin's isolation.
+  - Two traps it avoids (5 Dec): Claude Code won't load `CLAUDE.md` or `.claude/rules/` from a session scratchpad, and a nested `claude` inherits `CLAUDE_CODE_CHILD_SESSION`.
+  - Each trap made correct behaviour look broken.
 - Smoke: `claude plugin validate solution` passes, and a fresh install from the GitHub marketplace works on a clean setup.
 
 ## Vendoring
