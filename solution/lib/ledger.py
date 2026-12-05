@@ -27,7 +27,7 @@ except ImportError:  # pragma: no cover — not on Windows; the grader runs macO
     fcntl = None  # type: ignore
 
 BASE_KINDS = ("rule", "dead-end")
-EVENT_KINDS = ("strike", "promote", "supersede", "retire", "stale", "revive", "deny", "skip")
+EVENT_KINDS = ("strike", "promote", "supersede", "retire", "stale", "revive", "deny", "skip", "allow")
 # Events that change what .claude/rules/twice/ shows: re-render after each one.
 RENDER_KINDS = frozenset(("rule", "dead-end", "promote", "supersede", "retire", "stale", "revive"))
 _DROP_RATIO = 0.5
@@ -180,6 +180,9 @@ def replay(records):
         elif kind == "deny":
             s["denies"] += 1
             s["last_denied"] = r.get("when")
+        elif kind == "allow":
+            s.setdefault("exceptions", []).append({"when": r.get("when"), "who": r.get("who"),
+                                                   "reason": r.get("reason")})
     return states
 
 
