@@ -1,9 +1,11 @@
-"""PostToolUse (Bash): react to what just happened.
+"""PostToolUse (Bash): react to a command that just succeeded.
 
-Step 6: after a successful git event that can end a rule (tag, merge, pull,
-checkout, rm/mv…), re-run the sweep at once, so `git tag v1.2.0` retires its
-rule in the same session. Violations (Step 7) and fail->fix lessons (Step 8)
-hook in here too.
+- Job 4: a command for the same task as an earlier failure worked, so a
+  lesson is kept. A command whose lesson said it fails worked, so the lesson
+  retires. See lib/failures.py.
+- Job 2: a git event that can end a rule (tag, merge, pull, checkout, rm/mv…)
+  re-runs the sweep at once, so `git tag v1.2.0` retires its rule in the same
+  session.
 """
 
 import re
@@ -12,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lib import hookio, paths, sweep  # noqa: E402
+from lib import failures, hookio, paths, sweep  # noqa: E402
 from lib.breaks import command_segments  # noqa: E402
 
 _GIT_EVENT = re.compile(
@@ -30,19 +32,26 @@ def main(event):
         return None
     command = (event.get("tool_input") or {}).get("command") or ""
     root = paths.find_root(event.get("cwd"))
-    if not paths.ledger_path(root).is_file() or not is_git_event(command):
+    contexts, notices = [], []
+
+    learned = failures.on_success(root, event.get("session_id"), command)
+    if learned:
+        contexts.append(learned[0])
+        if learned[1]:
+            notices.append(learned[1])
+
+    if paths.ledger_path(root).is_file() and is_git_event(command):
+        report = sweep.run(root)
+        lines = sweep.describe(report)
+        if lines:
+            contexts.append("twice: that command changed which rules apply:\n" + "\n".join(lines)
+                            + "\nTell the user in one line.")
+            notices += ["twice: ended \"{}\" ({})".format(r["what"], r["reason"]) for r in report["retired"]]
+
+    if not contexts:
         return None
-    report = sweep.run(root)
-    lines = sweep.describe(report)
-    if not lines:
-        return None
-    return hookio.answer(
-        "PostToolUse",
-        context="twice: that command changed which rules apply:\n" + "\n".join(lines)
-                + "\nTell the user in one line.",
-        user_message="twice: " + "; ".join("ended \"{}\" ({})".format(r["what"], r["reason"])
-                                           for r in report["retired"])
-        if report["retired"] else None)
+    return hookio.answer("PostToolUse", context="\n\n".join(contexts),
+                         user_message="; ".join(notices) if notices else None)
 
 
 if __name__ == "__main__":
