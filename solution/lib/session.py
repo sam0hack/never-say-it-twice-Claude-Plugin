@@ -71,3 +71,21 @@ def save(root, session_id, data):
     # type: (Path, Optional[str], Dict[str, Any]) -> None
     if session_id:
         _write_json(root, _session_file(session_id), data)
+
+
+def resolve_pending(root, session_id):
+    # type: (Path, Optional[str]) -> Optional[Dict[str, Any]]
+    """Claude acted on the spotted sentence (add / confirm / skip / learn): stop asking."""
+    if not session_id:
+        return None
+    data = load(root, session_id)
+    pending = data.pop("pending", None)
+    if pending is not None:
+        save(root, session_id, data)
+    return pending
+
+
+def pending(root, session_id):
+    # type: (Path, Optional[str]) -> Optional[Dict[str, Any]]
+    p = load(root, session_id).get("pending")
+    return p if isinstance(p, dict) else None
