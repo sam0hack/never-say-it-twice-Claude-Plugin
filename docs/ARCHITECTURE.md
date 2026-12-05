@@ -62,6 +62,7 @@ solution/
     sweep.py                 # expiry + referent staleness over live rules; appends retire/stale; renders once
     enforce.py               # breaks check per tool call: deny confirmed rules (provenance) / strike + promote
     written.py               # import checkable lines from the user's CLAUDE.md as enforce-only rules (git blame)
+    failures.py              # Job 4: command stems, fail->fix lessons, repeat-failure strikes, keeps-failing lessons
   skills/twice/SKILL.md      # how to call `twice add` well (field guide, examples); loaded on demand
   commands/twice.md          # /twice → show, why, review, retire
   tests/                     # python3 -m unittest: hooks fed JSON on stdin, no model calls
