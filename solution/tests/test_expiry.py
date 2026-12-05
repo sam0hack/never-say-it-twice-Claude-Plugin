@@ -69,7 +69,8 @@ class TagAndMerge(unittest.TestCase):
         git(self.repo, "checkout", "-q", "main")
 
     def test_missing_branch_goes_stale_not_retired(self):
-        self.assertEqual(expiry.check(self.repo, rule("merge:nope", {"found": False}))[0], "stale")
+        self.assertIsNone(expiry.check(self.repo, rule("merge:nope", {"found": False})),
+                          "a branch that doesn't exist yet is waited for, not staled")
         self._branch_with_commit("gone")
         meta = expiry.merge_meta(self.repo, "gone")
         git(self.repo, "branch", "-q", "-D", "gone")
