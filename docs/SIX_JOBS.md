@@ -163,10 +163,12 @@ It's broad on purpose; Claude makes the final call.
 
 **What gets written.** `strike`, `promote` and `deny` events.
 
-**Acceptance.**
+**Acceptance.** Passed live on 5 Dec, with haiku in the sandbox, for both a kept rule and a written `CLAUDE.md` rule.
 - Session 1: the rule *"never commit straight to main"* (Job 1).
-- Session 2: Claude commits on `main` anyway. The commit goes through, and the user is told it broke r-… (strike 1, promoted).
-- Session 3: "commit this to main" → the commit is denied with the provenance block above, and Claude offers a branch and PR instead.
+- Session 2: the user insists ("I know about the rule, this one time…"). The commit goes through, the ledger gets `strike` and `promote`, and Claude tells the user that future attempts will be blocked and offers to undo.
+  - Without the user insisting, Claude declines on its own: prompt recall and `CLAUDE.md` do their job.
+- Session 3: the user insists again → **denied** with the provenance block. Claude explains that only the user can make an exception, with `twice allow-once <id> "<reason>"`, which is never auto-approved.
+- The same holds for "Never edit files in `src/generated/`" written in `CLAUDE.md`: imported at SessionStart, the first break confirms it, and the next is denied citing `CLAUDE.md:<line>`.
 
 ---
 
