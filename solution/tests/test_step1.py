@@ -111,7 +111,7 @@ class SessionStartTests(unittest.TestCase):
         ledger.parent.mkdir(parents=True)
         ledger.write_text('{"id":"a","kind":"rule"}\n{"id":"b","kind":"rule"}\n')
         p = run_hook("session_start.py", self.event(), self.repo)
-        self.assertIn("2 record(s)", json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("2 live rule(s)", json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"])
 
     def test_garbage_stdin_never_crashes(self):
         for raw in ("", "not json", "[1,2,3]", '{"cwd": 5}'):
