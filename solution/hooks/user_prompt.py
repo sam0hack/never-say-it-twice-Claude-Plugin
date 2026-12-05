@@ -64,8 +64,8 @@ def main(event):
 
     if live:
         ctx = {"tasks": detect.tasks_of_prompt(prompt), "prompt": prompt, "paths": detect.paths_in_text(prompt)}
-        hits = [r for r in scope.matching([r for r in live if not r.get("always")], ctx)
-                if r["id"] not in shown][:MAX_RECALL]
+        recallable = [r for r in live if not r.get("always") and r.get("origin") != "instruction-file"]
+        hits = [r for r in scope.matching(recallable, ctx) if r["id"] not in shown][:MAX_RECALL]
         if hits:
             parts.append(recall.block(hits, "twice: kept rules that apply to this request (follow them; if the "
                                             "request conflicts with one, say so before acting):"))
