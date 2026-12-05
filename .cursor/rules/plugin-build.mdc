@@ -1,0 +1,70 @@
+---
+description: Guidance for building the "twice" Claude Code plugin in this repo. Attached automatically.
+alwaysApply: true
+---
+
+# Build this repo as a Claude Code plugin
+
+This is a solo Claude Code hackathon entry. Working name: **`twice`**. The plugin is built in `solution/`. Before doing anything substantial, read these in order:
+
+1. `docs/RULES.md`
+2. `docs/ARCHITECTURE.md`
+3. `docs/SIX_JOBS.md`
+4. `docs/STRATEGY.md`  ← the edges E1–E21; read "Revision 2" before touching code
+5. `docs/BUILD_GUIDE.md`  ← step-by-step build order with the strategy edges tagged in
+
+## The product sentence
+
+> **Once inferred, twice confirmed. Only a confirmed rule blocks.**
+
+A rule from the user's first statement is `enforce: "inject"` (inferred) — it surfaces in context but doesn't block. The second signal (user restates, or agent repeats a matching action after an inject) promotes it to `enforce: "block"`. A guess never blocks real work.
+
+## Hard constraints
+
+- Only touch `solution/`, `docs/`, `.claude-plugin/marketplace.json`, `.cursor/rules/`, and (through the work-log process) `.worklog/`. Leave `check`, `try-plugin`, `.worklog/README.md`, and the `<work-log>` block in `CLAUDE.md` exactly as they are.
+- `./check` must stay FAIL-free after every meaningful change. Run it.
+- No secrets in any committed file. Every write path goes through `solution/lib/redact.py`.
+- Python 3 stdlib only. No runtime `pip install`. Bash is fine for glue.
+- No network and no model calls by the plugin. Judgement comes from the running Claude session through the local `twice` command (see `docs/ARCHITECTURE.md` → "Who does what").
+- Use the hook API as recorded in `docs/ARCHITECTURE.md` → "Hook API facts":
+  - deny with `hookSpecificOutput.permissionDecision`;
+  - reach Claude with `additionalContext`;
+  - failures come through `PostToolUseFailure`;
+  - hooks run `python3`.
+- **Do not vendor** other plugins (claude-mem, agentmemory, jevmem, CARL, Live Rules, pro-workflow). Absorb patterns, write our own code. Credit them in the README.
+
+## Where the plugin writes (at runtime, in the user's project — not in this repo)
+
+```
+<user-project>/.claude/memory/
+  agreements.jsonl       # COMMIT: append-only ledger, every rule and every event (incl. deny)
+<user-project>/.claude/rules/twice/
+  always.md, <slug>.md   # COMMIT: rendered from the live ledger; path-scoped files carry `paths:` frontmatter
+<user-project>/.twice/
+  session-<id>.json      # not committed (.twice/ holds its own .gitignore "*")
+```
+
+**One ledger, filtered by status.** No `rules.json`, no separate `history.jsonl`. Supersession, retirement, staleness, and strike confirmation are all append-only events computed on load.
+
+## The six jobs (one line each)
+
+1. Remember what was agreed, and why — with `who`, `when`, `why`, `scope`, `until`, and `source.quote`.
+2. Know when a rule stops applying — `tag:<name>` (headline), `merge:<branch>`, `date:…`, `file:<path>:missing`, plus referent-staleness check.
+3. Apply a rule only where it belongs — `always: true` vs matched; glob/task/prompt scope.
+4. Learn from what went wrong — dead-ends recalled on command-stem match; promote on strikes.
+5. Keep the instructions clean — `supersede` events, rendered `.claude/rules/twice/`, and in-place fixes to the user's `CLAUDE.md` that Claude proposes.
+6. Stop a rule being broken again — a confirmed rule whose `breaks` pattern matches is denied with quoted provenance; a written `CLAUDE.md` rule counts as the first signal.
+
+Each job has an acceptance test in `docs/SIX_JOBS.md`. Don't mark a job done until the test passes by hand with `./try-plugin ~/<some-project>`.
+
+## Work-log discipline
+
+After every reply to the user, add one new file to `.worklog/` as `CLAUDE.md` describes. Never edit older entries. Use `date -u +%Y-%m-%dT%H%M%SZ` for the filename time.
+
+## Before you push
+
+- `./check` → no FAIL.
+- `claude plugin validate solution` → PASS.
+- Each of the six jobs' acceptance tests from `docs/SIX_JOBS.md` passes.
+- Fresh-checkout test from `/tmp` passes (not just the working tree).
+- Top-level `README.md` has been rewritten (not the challenge brief) and says what the plugin writes and where, and what (if any) network it makes.
