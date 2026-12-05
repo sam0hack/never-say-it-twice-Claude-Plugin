@@ -445,6 +445,28 @@ def _status_event(root, args, kind):
     return 0
 
 
+def cmd_allow_once(root, args):
+    """A user-granted exception for the rest of this session. Never auto-approved
+    by our hook (see owncmd.SUBCOMMANDS), so the user is always asked."""
+    states = ledger.state(root)
+    rid = resolve_id(states, args.id)
+    reason = " ".join(args.reason).strip()
+    if not reason:
+        raise Invalid("say the user's reason for the exception")
+    sid = session.last_session(root)
+    if not sid:
+        raise Invalid("can't tell which session this is; run it from inside the Claude Code session")
+    st = session.load(root, sid)
+    exceptions = st.get("exceptions") or {}
+    exceptions[rid] = reason
+    st["exceptions"] = exceptions
+    session.save(root, sid, st)
+    ledger.append(root, {"kind": "allow", "ref": rid, "reason": reason, "who": paths.user_name(root),
+                         "session": sid})
+    print("twice: {} (\"{}\") won't block for the rest of this session: {}".format(rid, states[rid]["what"], reason))
+    return 0
+
+
 def _line(s, with_status=False):
     flag = "BLOCKS" if s["enforce"] == "block" else "reminds"
     status = "{:<10} ".format(s["status"]) if with_status else ""
@@ -552,6 +574,9 @@ def parser():
         r = sub.add_parser(name, help=helptext)
         r.add_argument("id")
         r.add_argument("reason", nargs="*")
+    a = sub.add_parser("allow-once", help="the user allows a blocked rule for the rest of this session")
+    a.add_argument("id")
+    a.add_argument("reason", nargs="*")
     ls = sub.add_parser("list", help="live rules (--all for every state)")
     ls.add_argument("--all", action="store_true")
     ls.add_argument("--json", action="store_true")
@@ -565,7 +590,8 @@ def parser():
 COMMANDS = {"add": cmd_add, "confirm": cmd_confirm, "skip": cmd_skip, "learn": cmd_learn,
             "retire": lambda r, a: _status_event(r, a, "retire"),
             "revive": lambda r, a: _status_event(r, a, "revive"),
-            "list": cmd_list, "why": cmd_why, "review": cmd_review, "status": cmd_status}
+            "list": cmd_list, "why": cmd_why, "review": cmd_review, "status": cmd_status,
+            "allow-once": cmd_allow_once}
 
 
 def main(argv, cwd=None):
