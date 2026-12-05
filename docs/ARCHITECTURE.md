@@ -58,6 +58,7 @@ solution/
     cli.py                   # the `twice` command's logic (bin/twice is a thin wrapper); validates every record
     owncmd.py                # the strict "is this exactly our own twice call?" check behind the auto-allow
     referents.py             # files / npm scripts / make targets a rule or instruction line points at
+    recall.py                # one-line provenance format shared by every hook that surfaces rules
   skills/twice/SKILL.md      # how to call `twice add` well (field guide, examples); loaded on demand
   commands/twice.md          # /twice → show, why, review, retire
   tests/                     # python3 -m unittest: hooks fed JSON on stdin, no model calls
@@ -194,7 +195,10 @@ Note: PreToolUse `additionalContext` lands **next to the tool result**, i.e. aft
 
 ### `Stop`
 
-If a pending candidate was neither recorded (`twice add` / `confirm`) nor dismissed (`twice skip`), and `stop_hook_active` is false → `decision: "block"` with *"twice: you were asked to record '<quote>' — run `twice add …` or `twice skip "<reason>"`."* If it's still pending on the next stop, the regex fallback writes an `origin: inferred` rule (no `breaks`, so it can never block) and clears the pending entry.
+Only *strong* candidates and corrections are followed up. Weak ones are nudged once and dropped.
+1. If the candidate was neither recorded (`twice add` / `confirm` / `learn`) nor dismissed (`twice skip`), Claude is asked once: `decision: "block"` with the quote and the three options. The message says that if the user told Claude not to run commands, it should just finish; that came from a live test where the nudge overrode "don't run any tools".
+2. If it's still pending on the next stop, the regex fallback keeps an `origin: inferred` rule and clears the pending entry. The fallback takes the clause that contains the agreement, not the whole message, splits off the "because …" reason, and finds folders, tasks and keywords. It has no `breaks`, so it can never block.
+3. No fallback rule is kept when a similar live rule already exists.
 
 ## Expiry (Job 2)
 
