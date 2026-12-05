@@ -68,6 +68,16 @@ class PreToolHookTests(unittest.TestCase):
         self.assertEqual((out["hookEventName"], out["permissionDecision"]), ("PreToolUse", "allow"))
         self.assertEqual(session.last_session(self.repo), "sess-42")
 
+    def test_session_env_var_wins_over_last_call(self):
+        import os
+        session.record_call(self.repo, "from-hook")
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "from-env"
+        try:
+            self.assertEqual(session.last_session(self.repo), "from-env")
+        finally:
+            os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+        self.assertEqual(session.last_session(self.repo), "from-hook")
+
     def test_malformed_twice_write_is_denied_with_the_fix(self):
         for cmd in ("twice add < rule.json && twice list", "cat <<EOF | twice add\n{}\nEOF",
                     "git branch -a; twice add <<'EOF'\n{}\nEOF"):
