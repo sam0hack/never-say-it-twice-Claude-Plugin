@@ -111,7 +111,9 @@ It's broad on purpose; Claude makes the final call.
 
 **What gets written.** `dead-end`, `strike` and `promote` events; a rendered lesson line.
 
-**Acceptance.**
+**Acceptance.** All four steps passed live on 5 Dec (haiku, sandbox, `docs/live-test.sh`).
+- With pnpm not installed, the failure arrived as just `Exit code 127`; twice now says "`pnpm` isn't installed or isn't on PATH".
+- In session 2, "Run the tests" ran `npm test` first, "as the project rule specifies".
 - In a repo whose only lockfile is `package-lock.json`, have Claude run `pnpm test`. It fails, Claude runs `npm test`, and that passes.
 - The ledger has a `dead-end` with `stem: "pnpm test"` and `fix: "npm test"`. `always.md` has the lesson.
 - New session, "run the tests": Claude uses `npm test` first time.
