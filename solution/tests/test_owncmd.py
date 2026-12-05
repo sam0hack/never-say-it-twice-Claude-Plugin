@@ -85,7 +85,7 @@ class PreToolHookTests(unittest.TestCase):
             out = json.loads(p.stdout)["hookSpecificOutput"]
             self.assertEqual(out["permissionDecision"], "deny", cmd)
             self.assertIn("twice add <<'EOF'", out["permissionDecisionReason"])
-        for cmd in ('grep "twice add" notes.md', "git branch -a && twice list"):
+        for cmd in ('grep "twice add" notes.md', "git branch -a && twice list", "twice learn --help 2>&1 | head -40"):
             p = run_hook("pre_tool.py", self.event(cmd), self.repo)
             self.assertEqual(p.stdout, b"", cmd)
 
