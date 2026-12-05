@@ -66,6 +66,13 @@ def find_root(start=None):
     return base
 
 
+def user_name(root):
+    # type: (Path) -> str
+    """Who said it: the project's git user.name, else "you"."""
+    name = git(root, "config", "user.name")
+    return name if name else "you"
+
+
 def ledger_path(root):
     # type: (Path) -> Path
     return root / LEDGER_REL
