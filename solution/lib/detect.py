@@ -112,6 +112,21 @@ _STOP = frozenset(
     "too try two way who why yes new old put".split())
 
 
+_QUESTION_START = re.compile(
+    r"^\s*(which|what|who|whom|whose|when|where|why|how|is|are|am|was|were|do|does|did|should|shall|can|could|"
+    r"would|will|may|might|must|have|has)\b", _I)
+
+
+def _is_question(text, pos):
+    # type: (str, int) -> bool
+    """Is the sentence around `pos` a question?"""
+    start = max(text.rfind(c, 0, pos) for c in ".!?\n") + 1
+    ends = [i for i in (text.find(c, pos) for c in ".!?\n") if i != -1]
+    end = min(ends) if ends else len(text)
+    sentence = text[start:end + 1]
+    return sentence.rstrip().endswith("?") or bool(_QUESTION_START.match(sentence))
+
+
 def classify(prompt):
     # type: (str) -> Optional[Dict[str, Any]]
     """{"kind": "candidate"|"correction", "strong": bool} or None."""
@@ -125,8 +140,11 @@ def classify(prompt):
         return {"kind": "correction", "strong": True}
     if TEMPORARY.search(text):
         return None
-    if any(p.search(text) for p in STRONG):
-        return {"kind": "candidate", "strong": True}
+    strong = [m for m in (p.search(text) for p in STRONG) if m]
+    if strong:
+        # A question ("which package manager must we use in this repo?") is never insisted on.
+        asked = all(_is_question(text, m.start()) for m in strong)
+        return {"kind": "candidate", "strong": not asked}
     if any(p.search(text) for p in WEAK):
         return {"kind": "candidate", "strong": False}
     return None
