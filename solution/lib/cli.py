@@ -1,0 +1,566 @@
+"""The `twice` command: how Claude (or you) reads and writes a project's agreements.
+
+Claude runs it when a hook asks it to record something. Our own PreToolUse
+hook lets these calls through without a permission prompt. Every record is
+checked here: it must say why, quote the user, say where it applies, and
+carry a `breaks` pattern that is narrow enough to block safely.
+
+Exit codes: 0 ok · 2 invalid input · 3 looks like an existing rule · 4 dropped (secret)
+"""
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from lib import VERSION, expiry, ledger, paths, referents, scope, session
+from lib.breaks import FILE_TOOLS
+
+KNOWN_TASKS = ("edit", "commit", "push", "test", "build", "install", "deploy", "migrate",
+               "release", "run", "review", "docs", "lint", "format")
+KNOWN_TOOLS = ("Bash",) + FILE_TOOLS
+ORIGINS = ("user", "correction", "instruction-file")
+SIGNALS = ("restated", "correction")
+SIMILARITY = 0.5
+_TOO_BROAD_PATHS = frozenset(("*", "**", "**/*", "/**", ".", "./", "/", "*/**"))
+_INNOCUOUS_COMMANDS = ("ls", "pwd", "echo hi", "git status", "cat README.md", "git diff")
+_STOP = frozenset(
+    "the and not use for with from this that never always don dont please here there should must any "
+    "all our you your are was when then into only also just like let lets from now on make sure will "
+    "can cannot instead rather than file files code way".split())
+
+SCHEMA = r"""twice add: record a lasting project rule. Pass JSON on stdin:
+
+twice add <<'EOF'
+{"what": "Never commit straight to main; open a PR",
+ "why": "CI has to run before anything lands",
+ "quote": "let's never commit straight to main, CI has to run first",
+ "scope": {"tasks": ["commit", "push"]},
+ "breaks": {"tools": ["Bash"], "command": "\\bgit\\s+(commit|push)\\b", "branch": "main"},
+ "until": "never"}
+EOF
+
+Fields
+  what       required  the rule, one imperative line
+  why        required  the user's reason; if none was given, the evident one, ending "(inferred)"
+  quote      required  the user's own words, as they said them
+  scope      required unless always=true. Where it matters:
+               paths    globs, e.g. ["src/payments/**"]   (look at the repo: use real folders)
+               tasks    any of: edit commit push test build install deploy migrate release run
+                        review docs lint format
+               keywords words that, in a request, mean the rule is relevant
+  always     true only for a rule with no natural place (e.g. commit message style)
+  breaks     the concrete action that breaks the rule, or null if no single action does:
+               {"tools": ["Edit","Write"], "paths": ["src/legacy/**"]}
+               {"tools": ["Bash"], "command": "<regex>", "branch": "main"}   (branch optional)
+             Only rules with breaks can ever block, and only after a second signal.
+  until      never | tag:<name> | merge:<branch> | date:YYYY-MM-DD |
+             file:<path>:missing | file:<path>:exists
+             ("until the redesign is merged" -> look up the branch: git branch -a)
+  supersedes optional: id of the live rule this one replaces (see `twice list`)
+  distinct   optional: true if a similar-looking rule exists but this one is different
+  origin     optional: user (default) | correction | instruction-file
+  source_file, source_line   optional: for a rule written in CLAUDE.md
+
+Never put a secret value (password, key, token) in any field; say where it lives instead.
+"""
+
+LEARN_SCHEMA = r"""twice learn: keep a lesson from something that failed. Pass JSON on stdin:
+
+twice learn <<'EOF'
+{"lesson": "Run tests with npm test; pnpm is not set up here",
+ "why": "pnpm test failed: no pnpm-lock.yaml; npm test passed",
+ "stem": "pnpm test", "fix": "npm test", "task": "test"}
+EOF
+
+lesson and why are required. stem is the command (first words) that failed, fix the one that worked.
+"""
+
+
+class Invalid(Exception):
+    pass
+
+
+# ---------- helpers ----------
+
+def _tokens(text):
+    # type: (str) -> set
+    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) >= 3 and w not in _STOP}
+
+
+def similarity(a, b):
+    # type: (str, str) -> float
+    ta, tb = _tokens(a), _tokens(b)
+    if not ta or not tb:
+        return 0.0
+    return len(ta & tb) / float(len(ta | tb))
+
+
+def _rule_text(r):
+    # type: (Dict[str, Any]) -> str
+    return " ".join([r.get("what") or ""] + list((r.get("scope") or {}).get("keywords") or []))
+
+
+def resolve_id(states, ident):
+    # type: (Dict[str, Dict[str, Any]], str) -> str
+    if ident in states:
+        return ident
+    hits = [k for k in states if k.startswith(ident)]
+    if len(hits) == 1:
+        return hits[0]
+    if not hits:
+        raise Invalid("no rule with id {} (see `twice list --all`)".format(ident))
+    raise Invalid("{} matches several rules: {}".format(ident, ", ".join(hits[:5])))
+
+
+def describe_scope(r):
+    # type: (Dict[str, Any]) -> str
+    if r.get("always"):
+        return "always"
+    sc = r.get("scope") or {}
+    parts = []
+    if sc.get("paths"):
+        parts.append(", ".join(sc["paths"]))
+    if sc.get("tasks"):
+        parts.append("task " + "/".join(sc["tasks"]))
+    if sc.get("keywords"):
+        parts.append("when asked about " + "/".join(sc["keywords"]))
+    return " · ".join(parts) or "nowhere"
+
+
+def describe_breaks(b):
+    # type: (Optional[Dict[str, Any]]) -> Optional[str]
+    if not isinstance(b, dict) or not (b.get("paths") or b.get("command")):
+        return None
+    tools = "/".join(b.get("tools") or (["Bash"] if b.get("command") else ["Edit", "Write"]))
+    what = "`{}`".format(b["command"]) if b.get("command") else ", ".join(b.get("paths") or [])
+    branch = " on branch {}".format(b["branch"]) if b.get("branch") else ""
+    return "{} {}{}".format(tools, what, branch)
+
+
+def _str(data, key, required=True, max_len=500):
+    # type: (Dict[str, Any], str, bool, int) -> Optional[str]
+    v = data.get(key)
+    if v is None or (isinstance(v, str) and not v.strip()):
+        if required:
+            raise Invalid("`{}` is required (see `twice add --help`)".format(key))
+        return None
+    if not isinstance(v, str):
+        raise Invalid("`{}` must be a string".format(key))
+    v = " ".join(v.split())
+    return v[:max_len]
+
+
+def _list(value, key):
+    # type: (Any, str) -> List[str]
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+        raise Invalid("`{}` must be a list of strings".format(key))
+    return [x.strip() for x in value if x.strip()]
+
+
+def _norm_glob(g):
+    # type: (str) -> str
+    return g[2:] if g.startswith("./") else g
+
+
+def _glob_base_exists(root, g):
+    # type: (Path, str) -> bool
+    base = re.split(r"[*?{]", g, maxsplit=1)[0].rstrip("/")
+    return not base or "/" not in g or (root / base).exists() or (root / base).parent.exists()
+
+
+# ---------- validation ----------
+
+def build_rule(root, data):
+    # type: (Path, Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]
+    """Turn Claude's JSON into a ledger record. Raises Invalid with a fixable message."""
+    if not isinstance(data, dict):
+        raise Invalid("the input must be one JSON object (see `twice add --help`)")
+    warnings = []  # type: List[str]
+    what = _str(data, "what", max_len=200)
+    why = _str(data, "why")
+    quote = _str(data, "quote", max_len=600)
+    origin = data.get("origin") or "user"
+    if origin not in ORIGINS:
+        raise Invalid("`origin` must be one of: " + ", ".join(ORIGINS))
+
+    raw_scope = data.get("scope") or {}
+    if not isinstance(raw_scope, dict):
+        raise Invalid("`scope` must be an object with paths / tasks / keywords")
+    sc = {"paths": [_norm_glob(g) for g in _list(raw_scope.get("paths"), "scope.paths")],
+          "tasks": [t.lower() for t in _list(raw_scope.get("tasks"), "scope.tasks")],
+          "keywords": _list(raw_scope.get("keywords"), "scope.keywords")}
+    always = bool(data.get("always"))
+    for g in sc["paths"]:
+        if g in _TOO_BROAD_PATHS:
+            raise Invalid("scope.paths {!r} is the whole repo; use always: true instead".format(g))
+        if not _glob_base_exists(root, g):
+            warnings.append("scope path {} does not exist yet".format(g))
+    unknown = [t for t in sc["tasks"] if t not in KNOWN_TASKS]
+    if unknown:
+        warnings.append("unknown task(s) {}; known: {}".format(", ".join(unknown), " ".join(KNOWN_TASKS)))
+    if not always and not (sc["paths"] or sc["tasks"] or sc["keywords"]):
+        raise Invalid("say where the rule applies: scope.paths, scope.tasks or scope.keywords "
+                      "(or always: true if it truly applies everywhere)")
+
+    brk = data.get("breaks")
+    if brk is not None:
+        if not isinstance(brk, dict):
+            raise Invalid("`breaks` must be an object or null")
+        bpaths = [_norm_glob(g) for g in _list(brk.get("paths"), "breaks.paths")]
+        command = brk.get("command")
+        if command is not None and (not isinstance(command, str) or not command.strip()):
+            raise Invalid("breaks.command must be a non-empty regex string")
+        tools = _list(brk.get("tools"), "breaks.tools")
+        bad_tools = [t for t in tools if t not in KNOWN_TOOLS]
+        if bad_tools:
+            raise Invalid("breaks.tools: unknown {} (use {})".format(", ".join(bad_tools), ", ".join(KNOWN_TOOLS)))
+        if not bpaths and not command:
+            brk = None
+        else:
+            for g in bpaths:
+                if g in _TOO_BROAD_PATHS:
+                    raise Invalid("breaks.paths {!r} would block every edit; be specific".format(g))
+            if command:
+                try:
+                    rx = re.compile(command)
+                except re.error as e:
+                    raise Invalid("breaks.command is not a valid regex: {}".format(e))
+                too_broad = [c for c in _INNOCUOUS_COMMANDS if rx.search(c)]
+                if too_broad:
+                    raise Invalid("breaks.command matches harmless commands ({}); make it narrower"
+                                  .format(", ".join(too_broad)))
+            branch = brk.get("branch")
+            brk = {"tools": tools or None, "paths": bpaths or None, "command": command or None,
+                   "branch": branch if isinstance(branch, str) and branch.strip() else None}
+            brk = {k: v for k, v in brk.items() if v}
+
+    until = data.get("until") or "never"
+    if not isinstance(until, str):
+        raise Invalid("`until` must be a string like never, tag:v1.2.0, merge:<branch>")
+    until = until.strip()
+    until_meta = None
+    parsed = expiry.parse(until)
+    if parsed:
+        kind, arg = parsed
+        if kind == "invalid":
+            raise Invalid("until {!r} is not understood; use never | tag:<name> | merge:<branch> | "
+                          "date:YYYY-MM-DD | file:<path>:missing | file:<path>:exists".format(until))
+        if kind == "merge":
+            until_meta = expiry.merge_meta(root, arg)
+            if not until_meta.get("found"):
+                branches = (paths.git(root, "branch", "-a", "--format=%(refname:short)") or "").split()
+                warnings.append("branch {!r} not found (have: {}); the rule waits until it exists and is merged"
+                                .format(arg, ", ".join(branches[:10]) or "none"))
+        else:
+            verdict = expiry.check(root, {"until": until})
+            if verdict:
+                raise Invalid("until {!r} is already true ({}): the rule would end at once".format(until, verdict[1]))
+
+    rec = {
+        "kind": "rule", "what": what, "why": why, "who": paths.user_name(root), "origin": origin,
+        "source": {"quote": quote, "session": session.last_session(root)},
+        "scope": {k: v for k, v in sc.items() if v}, "always": always, "breaks": brk, "until": until,
+    }
+    if until_meta:
+        rec["until_meta"] = until_meta
+    if data.get("source_file"):
+        rec["source"]["file"] = str(data.get("source_file"))
+        rec["source"]["line"] = data.get("source_line")
+    refs = referents.extract(root, [what, why, quote])
+    if refs:
+        rec["referents"] = refs
+    return rec, warnings
+
+
+def similar_live(states, rec, exclude=None):
+    # type: (Dict[str, Dict[str, Any]], Dict[str, Any], Optional[str]) -> List[Tuple[float, Dict[str, Any]]]
+    out = []
+    for s in ledger.live(states):
+        if s.get("kind") != rec.get("kind") or s["id"] == exclude:
+            continue
+        sim = similarity(_rule_text(rec), _rule_text(s))
+        if sim >= SIMILARITY:
+            out.append((sim, s))
+    return sorted(out, key=lambda t: -t[0])
+
+
+# ---------- commands ----------
+
+def _read_stdin_json():
+    # type: () -> Any
+    if sys.stdin is None or sys.stdin.isatty():
+        raise Invalid("pass the JSON on stdin, e.g. twice add <<'EOF' {...} EOF (see --help)")
+    raw = sys.stdin.read()
+    try:
+        return json.loads(raw)
+    except ValueError as e:
+        raise Invalid("stdin is not valid JSON: {}".format(e))
+
+
+def cmd_add(root, args):
+    data = _read_stdin_json()
+    rec, warnings = build_rule(root, data)
+    states = ledger.state(root)
+    old = data.get("supersedes")
+    if old:
+        old = resolve_id(states, str(old))
+        if states[old]["status"] != "live":
+            raise Invalid("{} is not live ({}); nothing to supersede".format(old, states[old]["status"]))
+    elif not data.get("distinct"):
+        sims = similar_live(states, rec)
+        if sims:
+            sim, s = sims[0]
+            print("twice: this looks like {} ({:.0%} similar): \"{}\"".format(s["id"], sim, s["what"]))
+            print("  - the user said it again        -> twice confirm {} --signal restated".format(s["id"]))
+            print("  - it replaces that rule         -> add \"supersedes\": \"{}\" and run twice add again".format(s["id"]))
+            print("  - it is a different rule        -> add \"distinct\": true and run twice add again")
+            return 3
+    stored = ledger.append(root, rec)
+    if stored is None:
+        print("twice: nothing kept; the record was mostly secret. Say where the secret lives, not its value.")
+        return 4
+    if old:
+        ledger.append(root, {"kind": "supersede", "old": old, "new": stored["id"],
+                             "reason": "replaced by a newer agreement"})
+    _print_kept(stored, old, warnings)
+    return 0
+
+
+def _print_kept(s, superseded, warnings):
+    print("twice kept {}: {}".format(s["id"], s["what"]))
+    print("  why: {} · who: {} · applies: {} · until: {}".format(
+        s["why"], s["who"], describe_scope(s), s.get("until") or "never"))
+    b = describe_breaks(s.get("breaks"))
+    if b:
+        print("  reminds now; after a second signal (said again, a correction, or a break) it blocks {}".format(b))
+    else:
+        print("  reminds where it applies; it has no breaks pattern, so it never blocks")
+    if superseded:
+        print("  replaces {} (kept in the ledger as superseded)".format(superseded))
+    for w in warnings:
+        print("  note: " + w)
+    print("Tell the user in one line what was kept and where it applies.")
+
+
+def cmd_confirm(root, args):
+    states = ledger.state(root)
+    rid = resolve_id(states, args.id)
+    if states[rid]["status"] != "live":
+        raise Invalid("{} is {}; revive it first (twice revive {} \"why\")".format(rid, states[rid]["status"], rid))
+    s, promoted = ledger.add_strike(root, rid, args.signal, who=paths.user_name(root),
+                                    detail=" ".join(args.note) if args.note else None)
+    print("twice: {} signal on {} (\"{}\"), {} so far".format(args.signal, rid, s["what"], s["strikes"]))
+    b = describe_breaks(s.get("breaks"))
+    if promoted:
+        print("  confirmed: from now on it blocks {}".format(b))
+    elif s["enforce"] == "block":
+        print("  already confirmed: it blocks {}".format(b))
+    elif not b:
+        print("  it has no breaks pattern, so it reminds but never blocks")
+    return 0
+
+
+def cmd_skip(root, args):
+    ledger.append(root, {"kind": "skip", "reason": " ".join(args.reason), "session": session.last_session(root)})
+    print("twice: noted, nothing kept.")
+    return 0
+
+
+def stem_regex(stem):
+    # type: (str) -> str
+    words = stem.split()
+    return r"(?<![\w./-])" + r"\s+".join(re.escape(w) for w in words) + r"(?![\w-])"
+
+
+def cmd_learn(root, args):
+    data = _read_stdin_json()
+    if not isinstance(data, dict):
+        raise Invalid("the input must be one JSON object (see `twice learn --help`)")
+    lesson = _str(data, "lesson", max_len=200)
+    why = _str(data, "why")
+    stem = _str(data, "stem", required=False, max_len=80)
+    fix = _str(data, "fix", required=False, max_len=200)
+    task = (_str(data, "task", required=False, max_len=20) or "").lower() or None
+    rec = {"kind": "dead-end", "what": lesson, "why": why, "who": "twice (from a failed command)",
+           "origin": "failure", "always": True, "until": "never",
+           "source": {"command": stem, "fix": fix, "session": session.last_session(root)},
+           "scope": {"tasks": [task]} if task else {}}
+    if stem:
+        rec["stem"] = stem
+        rec["breaks"] = {"tools": ["Bash"], "command": stem_regex(stem)}
+    refs = referents.extract(root, [lesson, why, fix])
+    if refs:
+        rec["referents"] = refs
+    states = ledger.state(root)
+    previous = next((s for s in ledger.live(states)
+                     if s.get("kind") == "dead-end" and stem and s.get("stem") == stem), None)
+    stored = ledger.append(root, rec)
+    if stored is None:
+        print("twice: nothing kept; the lesson was mostly secret.")
+        return 4
+    if previous:
+        ledger.append(root, {"kind": "supersede", "old": previous["id"], "new": stored["id"],
+                             "reason": "lesson updated"})
+    print("twice learned {}: {}".format(stored["id"], lesson))
+    print("  why: {}{}".format(why, " · instead: " + fix if fix else ""))
+    if stem:
+        print("  if `{}` fails here again, the next attempt is blocked with this lesson".format(stem))
+    return 0
+
+
+def _status_event(root, args, kind):
+    states = ledger.state(root)
+    rid = resolve_id(states, args.id)
+    reason = " ".join(args.reason).strip()
+    if not reason:
+        raise Invalid("say why")
+    ledger.append(root, {"kind": kind, "ref": rid, "reason": reason, "who": paths.user_name(root)})
+    print("twice: {} {} (\"{}\"): {}".format("retired" if kind == "retire" else "revived",
+                                           rid, states[rid]["what"], reason))
+    return 0
+
+
+def _line(s, with_status=False):
+    flag = "BLOCKS" if s["enforce"] == "block" else "reminds"
+    status = "{:<10} ".format(s["status"]) if with_status else ""
+    return "{}  {}{:<7}  {}  [{}]{}".format(
+        s["id"], status, flag, s["what"][:70], describe_scope(s),
+        "" if (s.get("until") or "never") == "never" else " until " + s["until"])
+
+
+def cmd_list(root, args):
+    states = ledger.state(root)
+    rows = list(states.values()) if args.all else ledger.live(states)
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=1))
+        return 0
+    if not rows:
+        print("twice: no {}rules kept for this project.".format("" if args.all else "live "))
+        return 0
+    for s in rows:
+        print(_line(s, with_status=args.all))
+    return 0
+
+
+def cmd_why(root, args):
+    states = ledger.state(root)
+    s = states[resolve_id(states, args.id)]
+    src = s.get("source") or {}
+    print("{}  {}".format(s["id"], s["what"]))
+    print("  why:     {}".format(s.get("why")))
+    print("  who:     {} ({}) on {}".format(s.get("who"), s.get("origin"), s.get("when")))
+    if src.get("quote"):
+        print("  said:    \"{}\"".format(src["quote"]))
+    if src.get("file"):
+        print("  written: {}:{}".format(src["file"], src.get("line")))
+    if src.get("command"):
+        print("  failed:  {}{}".format(src["command"], " · worked: " + src["fix"] if src.get("fix") else ""))
+    print("  session: {}".format(src.get("session") or "unknown"))
+    print("  applies: {}".format(describe_scope(s)))
+    print("  breaks:  {}".format(describe_breaks(s.get("breaks")) or "nothing checkable (never blocks)"))
+    print("  until:   {}".format(s.get("until") or "never"))
+    print("  state:   {} · {} · {} strike(s) · {} denial(s)".format(
+        s["status"], "blocks" if s["enforce"] == "block" else "reminds", s["strikes"], s["denies"]))
+    for st in s.get("strike_log") or []:
+        print("    strike: {} {} by {}{}".format(st.get("when"), st.get("signal"), st.get("who"),
+                                                 " — " + st["detail"] if st.get("detail") else ""))
+    if s.get("status_reason"):
+        print("  because: {}".format(s["status_reason"]))
+    if s.get("superseded_by"):
+        print("  replaced by: {}".format(s["superseded_by"]))
+    if s.get("referents"):
+        print("  points at: {}".format(", ".join(s["referents"])))
+    return 0
+
+
+def cmd_review(root, args):
+    states = ledger.state(root)
+    todo = []
+    for s in states.values():
+        if s["status"] == "stale":
+            todo.append((s, "stale: {}".format(s.get("status_reason"))))
+        elif s["status"] == "live" and s.get("origin") == "inferred":
+            todo.append((s, "guessed from wording, never confirmed"))
+        elif s["status"] == "live" and (s.get("until_meta") or {}).get("found") is False:
+            todo.append((s, "waits for branch {} which doesn't exist yet".format(s["until_meta"].get("branch"))))
+    if not todo:
+        print("twice: nothing to review.")
+        return 0
+    for s, why in todo:
+        print("{}  {}\n  {}\n  keep: twice revive {} \"<why>\"  ·  drop: twice retire {} \"<why>\"".format(
+            s["id"], s["what"], why, s["id"], s["id"]))
+    return 0
+
+
+def cmd_status(root, args):
+    states = ledger.state(root)
+    counts = {}  # type: Dict[str, int]
+    for s in states.values():
+        key = s["status"] if s["status"] != "live" else ("live, blocks" if s["enforce"] == "block" else "live")
+        counts[key] = counts.get(key, 0) + 1
+    print("twice {}".format(VERSION))
+    print("project: {}".format(root))
+    print("ledger:  {} ({} rule{})".format(paths.LEDGER_REL, len(states), "" if len(states) == 1 else "s"))
+    for k in sorted(counts):
+        print("  {:<14} {}".format(k, counts[k]))
+    return 0
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="twice", description="Read and write this project's agreements.")
+    p.add_argument("--version", action="version", version="twice " + VERSION)
+    sub = p.add_subparsers(dest="cmd")
+    sub.add_parser("add", help="record a rule (JSON on stdin; twice add --help)", add_help=False)
+    c = sub.add_parser("confirm", help="the user said a rule again, or corrected a break")
+    c.add_argument("id")
+    c.add_argument("--signal", choices=SIGNALS, default="restated")
+    c.add_argument("note", nargs="*")
+    s = sub.add_parser("skip", help="a spotted sentence was not a lasting rule")
+    s.add_argument("reason", nargs="*")
+    sub.add_parser("learn", help="keep a lesson from a failure (JSON on stdin)", add_help=False)
+    for name, helptext in (("retire", "end a rule"), ("revive", "keep a stale or retired rule")):
+        r = sub.add_parser(name, help=helptext)
+        r.add_argument("id")
+        r.add_argument("reason", nargs="*")
+    ls = sub.add_parser("list", help="live rules (--all for every state)")
+    ls.add_argument("--all", action="store_true")
+    ls.add_argument("--json", action="store_true")
+    w = sub.add_parser("why", help="full provenance of one rule")
+    w.add_argument("id")
+    sub.add_parser("review", help="rules that need a human decision")
+    sub.add_parser("status", help="where the memory lives and what it holds")
+    return p
+
+
+COMMANDS = {"add": cmd_add, "confirm": cmd_confirm, "skip": cmd_skip, "learn": cmd_learn,
+            "retire": lambda r, a: _status_event(r, a, "retire"),
+            "revive": lambda r, a: _status_event(r, a, "revive"),
+            "list": cmd_list, "why": cmd_why, "review": cmd_review, "status": cmd_status}
+
+
+def main(argv, cwd=None):
+    # type: (List[str], Optional[str]) -> int
+    if argv[:1] in (["add"], ["learn"]) and any(a in ("-h", "--help") for a in argv[1:]):
+        sys.stdout.write(SCHEMA if argv[0] == "add" else LEARN_SCHEMA)
+        return 0
+    p = parser()
+    args, extra = p.parse_known_args(argv)
+    if extra and args.cmd not in ("add", "learn"):
+        p.error("unrecognized arguments: " + " ".join(extra))
+    if not args.cmd:
+        p.print_help()
+        return 0
+    import os
+    root = paths.find_root(cwd or os.getcwd())
+    try:
+        return COMMANDS[args.cmd](root, args)
+    except Invalid as e:
+        sys.stderr.write("twice: {}\n".format(e))
+        return 2
