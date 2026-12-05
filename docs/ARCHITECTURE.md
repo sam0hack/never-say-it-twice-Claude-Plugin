@@ -1,0 +1,244 @@
+# Architecture — `twice` (v2, 2026-12-05)
+
+A design another AI (or you, next session) can read first and build from. If something here turns out wrong, change this file; don't contradict it elsewhere.
+
+**v2 changes, after checking the plan against Claude Code v2.1.332 and its docs:**
+- Records are filled in by the Claude session that's already running (through the `twice` command), not by regex alone.
+- The project's own `CLAUDE.md` and `.claude/rules/` are first-class.
+- Rules carry a `breaks` pattern, so blocking is precise.
+- Failures arrive on `PostToolUseFailure`.
+- The deny and inject payloads use the current hook API (see "Hook API facts" at the end).
+
+## One-line goal
+
+A Claude Code plugin that **learns an agreement, brings it back when it matters, retires it when it stops being true, and blocks the action that keeps breaking it**. It is scored on six jobs (see `SIX_JOBS.md`).
+
+## Product sentence
+
+> **Once inferred, twice confirmed. Only a confirmed rule blocks.**
+
+## Who does what
+
+| Part | Does | Never does |
+|---|---|---|
+| **Hooks** (Python, fast, deterministic) | Spot moments: a likely agreement, a correction, a failure, a git event, a file read, an action that breaks a rule. Inject context. Deny confirmed breaks. Run the expiry and staleness sweeps. | Guess `why` or `scope` from free text when Claude can do it better. |
+| **The running Claude session** | Fills in the record when a hook asks: `what`, `why`, `quote`, `scope`, `breaks`, `until`. It resolves real paths and branch names in the repo. It proposes in-place edits to `CLAUDE.md` lines. | Write to the ledger by hand. It always goes through the `twice` command. |
+| **`twice` command** (`bin/twice`, on the Bash tool's `PATH`) | Checks the record, scrubs secrets, resolves `who`, dedupes, appends to the ledger, re-renders the rule files, prints one line for the user. | Make network or model calls. |
+
+That split is the main v2 decision. Regex can see *that* someone agreed something. Only a model can reliably say *why*, *where*, and *until when*, and the grader's model checks exactly those fields. Using the session that's already running costs no extra model calls of ours and no network. A regex fallback still keeps something if Claude ignores the request (see `Stop`).
+
+## Shape
+
+```
+solution/
+  .claude-plugin/plugin.json
+  bin/
+    twice                    # CLI: add | confirm | skip | learn | retire | list | why | review | enforce | status
+  hooks/
+    hooks.json               # event wiring; every command is: python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/<file>.py"
+    session_start.py         # sweeps (expiry, staleness, decay), standing instruction, report
+    user_prompt.py           # spot agreement or correction → ask Claude to record; inject matching rules
+    pre_tool.py              # auto-allow our own `twice` command; deny confirmed `breaks`; record strikes
+    post_tool.py             # Read in scope → inject; git tag/merge → expiry; fail→fix pairing; violations
+    post_tool_failure.py     # failed Bash → dead-end (pending); second failure of the same stem → confirm
+    stop.py                  # backstop: an agreement was spotted but never recorded → ask once, then regex fallback
+  lib/
+    hookio.py                # read stdin JSON, emit hookSpecificOutput, never raise (errors → .twice/debug.log)
+    paths.py                 # project root, store paths, git helpers (all git calls time-boxed, no-repo safe)
+    firstrun.py              # create .twice/ with its own .gitignore ("*"); never touches the user's .gitignore
+    ledger.py                # append(record) — the ONLY write path; replay() → effective state of every rule
+    redact.py                # secret scrubbing; runs inside ledger.append and every other writer
+    detect.py                # regex: agreement candidates, corrections, secret-ish prompts, task class of a command
+    scope.py                 # where a rule applies (paths / tasks / keywords / always)
+    breaks.py                # whether a tool call breaks a rule (tools + path globs + command regex + branch)
+    expiry.py                # until: tag / merge / date / file:missing / file:exists / never
+    instructions.py          # scan CLAUDE.md, nested CLAUDE.md, .claude/rules/ → referents + imperative lines
+    render.py                # ledger → .claude/rules/twice/*.md (pure function, idempotent)
+    session.py               # .twice/session-<id>.json: shown rules, pending candidates, pending failures
+  skills/twice/SKILL.md      # how to call `twice add` well (field guide, examples); loaded on demand
+  commands/twice.md          # /twice → show, why, review, retire
+  tests/                     # python3 -m unittest: hooks fed JSON on stdin, no model calls
+  evals/                     # claude plugin eval cases: one per job + secrets, with/without ablation
+```
+
+## Where the plugin writes (runtime, in the user's project)
+
+```
+<project>/
+  .claude/
+    memory/agreements.jsonl  # COMMIT. The append-only ledger: every rule and every event. Source of truth.
+    rules/twice/             # COMMIT. Rendered from the ledger. Claude Code loads these natively.
+      always.md              #   live always-on rules + learned lessons (no `paths:` → loads every session)
+      <slug>.md              #   live path-scoped rules, with `paths:` frontmatter → loads only near those files
+  .twice/                    # NOT COMMITTED. Contains its own .gitignore with "*".
+    session-<id>.json        #   shown rules, pending candidates and failures for that session
+    debug.log                #   redacted hook errors
+```
+
+- **One ledger.** Rule state is computed by replaying events. The ledger is never edited in place.
+- **Rendered rules are a view.** `render.py` rewrites `.claude/rules/twice/` from the live ledger after every state change, so a retired or superseded rule's line disappears, and the ledger keeps the history. That is Job 5 by construction. A file is only written when its content changed, so `git status` stays quiet.
+- **Task- and keyword-scoped rules** are not rendered: a rendered file without `paths:` loads every session, which would break Job 3. They live in the ledger and arrive through hooks.
+- **The user's own `CLAUDE.md`** is never rewritten by a hook. When a line goes stale or is contradicted, the hook tells Claude, and Claude proposes an in-place Edit (the brief: "the person accepts every change your plugin proposes").
+- **A teammate** who pulls gets `.claude/rules/twice/` natively, even without the plugin, and the full ledger if they install `twice` (E16).
+
+## The record
+
+```jsonc
+{
+  "id": "r-20261204-1000-a1b2",
+  "kind": "rule",
+  "what": "Don't hand-edit files in db/migrations/",
+  "why": "They are generated by `prisma migrate`; hand edits are overwritten",
+  "who": "Sam Example",                 // git user.name at capture; else "you". Failures: "twice (failed command)"; instruction files: "CLAUDE.md"
+  "origin": "user",                     // user | correction | failure | instruction-file | inferred (regex fallback)
+  "when": "2026-12-04T10:00:00Z",
+  "source": {
+    "quote": "the migration files are generated, please don't touch them by hand",
+    "session": "8f1c…",                 // session_id from hook input
+    "file": null, "line": null          // set for origin=instruction-file
+  },
+  "scope": {                            // WHERE it is relevant (surfacing)
+    "paths": ["db/migrations/**"],
+    "tasks": ["edit"],                  // edit | commit | push | test | build | install | deploy | migrate | release | run
+    "keywords": ["migration", "prisma"]
+  },
+  "always": false,
+  "breaks": {                           // WHAT breaks it (enforcement). null → this rule can never block
+    "tools": ["Edit", "Write", "MultiEdit", "NotebookEdit"],
+    "paths": ["db/migrations/**"],
+    "command": null,                    // regex over Bash commands, e.g. "^git\\s+(commit|push)\\b"
+    "branch": null                      // glob on the current git branch, e.g. "main"
+  },
+  "until": "tag:v2.0.0",                // tag:<name> | merge:<branch> | date:YYYY-MM-DD | file:<path>:missing | file:<path>:exists | never
+  "referents": ["db/migrations/", "package.json#scripts.migrate"],   // extracted by `twice add`; checked for staleness
+  "enforce": "inject"                   // initial; replay may turn it into "block"
+}
+```
+
+**Why `scope` and `breaks` are separate.** "Use `Money`, not `number`, in `src/payments`" is relevant to every edit there, but no tool call can be shown to break it, so `breaks: null` and it never blocks. "Never commit straight to main" is relevant to commits and broken by `git commit` while on `main`. Blocking on `scope` alone would deny every edit in a folder. That is the false positive that loses the demo.
+
+### Event kinds (all appended; none edits another line)
+
+| kind | fields | effect on replay |
+|---|---|---|
+| `rule` | as above | new live rule |
+| `dead-end` | `command`, `stem`, `error` (redacted tail), `fix` (command that worked, if seen), `scope` | lesson; rendered into `always.md` as "how this project really works" |
+| `strike` | `ref`, `signal` (`restated` / `correction` / `violation` / `repeat-failure`), `who`, `when`, `detail` | strikes += 1 |
+| `promote` | `ref`, `reason` | enforce = block (only if `breaks` is not null) |
+| `supersede` | `old`, `new`, `reason` | old → superseded |
+| `retire` | `ref`, `reason` (e.g. `until tag:v2.0.0 — tag exists`) | → retired |
+| `stale` | `ref`, `reason` (e.g. `package.json has no script "build:prod"`) | → stale (not surfaced, not enforced; listed by `twice review`) |
+| `deny` | `ref`, `tool`, `input_hash`, `when` | audit only |
+| `skip` | `candidate`, `reason` | audit only (Claude said a spotted sentence wasn't a lasting rule) |
+
+**The twice rule in replay.** A rule is promoted when `strikes ≥ 1` *after* creation (creation is signal 1) and `breaks` is not null. Signal 1 counts as already given for `origin: instruction-file` (someone wrote it down). For dead-ends, the second failure of the same stem is the second signal.
+
+## Lifecycle
+
+All hooks share these properties:
+- they finish in under 500 ms on the happy path;
+- they wrap everything in try/except, and on error exit 0 with no output, logging to `.twice/debug.log`;
+- they touch the disk only when there's something to write;
+- they cost nothing in a project with no ledger and nothing spotted.
+
+### `SessionStart` (startup, resume, clear, compact)
+
+1. Replay the ledger. Run the expiry sweep (`expiry.py`), the staleness sweep (rule `referents` plus referents found in `CLAUDE.md` and `.claude/rules/*.md` by `instructions.py`), and the decay sweep (E11). Append `retire` / `stale` events. Re-render.
+2. Emit `additionalContext` (≤ 15 lines):
+   - One standing line: *"twice is active. When the user agrees a lasting rule or corrects you, record it with `twice add` (see the twice skill). `twice why <id>` shows provenance."*
+   - What changed since last session: *"retired r-… (tag v2.0.0 exists)"*; *"CLAUDE.md:14 mentions `npm run test:unit` but package.json has no such script (has: test, test:ci). Propose an in-place fix."*
+   - Always-on rules are **not** repeated here: `always.md` already loads natively.
+3. On `source: compact`, re-inject anything this session had already shown, because compaction dropped it.
+
+### `UserPromptSubmit`
+
+1. `detect.py` classifies the prompt: **agreement candidate**, **correction** ("I told you…", "again", "no, use X", "stop doing"), or neither. It's broad on purpose, because Claude makes the final call.
+2. For a candidate or correction, it adds `additionalContext`:
+   - *"twice: this message may set a lasting rule. If it does, record it before continuing: `twice add` (JSON on stdin; fields in the twice skill)."*
+   - It lists similar live rules (`id: what`) so Claude can `twice confirm <id>` (a restatement, i.e. a strike) or set `"supersedes": "<id>"`.
+   - If the prompt looks like it contains a secret, it adds: *"don't put the value in the record."*
+   - It stores the candidate as pending in the session file.
+3. **Recall**: live rules whose `scope.keywords` / `scope.tasks` match the prompt and weren't shown this session are injected with one-line provenance, then marked shown.
+
+### `PreToolUse`
+
+1. **Own command:** a `Bash` call whose command is exactly `twice <subcommand> …` (an optional single heredoc on stdin; no `;`, `&&`, `|`, backtick or `$(` outside the heredoc body) gets `permissionDecision: "allow"`, so recording never prompts the user.
+2. **Breaks check** (`breaks.py`) against live rules:
+   - `enforce == block` → `permissionDecision: "deny"` with the provenance block as `permissionDecisionReason`, and a `deny` event.
+   - `enforce == inject` → allow, append a `strike` (`violation`), replay; if that promotes the rule, append `promote`. Add `additionalContext`: *"this broke r-… (agreed …). Tell the user. Next time it will be blocked."*
+3. **Dead-end repeat:** the Bash stem matches a dead-end whose `fix` is known and that has already failed twice (confirmed) → deny with the lesson. Otherwise allow.
+
+Note: PreToolUse `additionalContext` lands **next to the tool result**, i.e. after the call ran. Reminders that must arrive *before* the action come from `UserPromptSubmit` (prompt-time) or `PostToolUse` on `Read` (before the edit that follows a read).
+
+### `PostToolUse`
+
+- `Read` / `Glob` / `Grep` on a path in a live rule's `scope.paths` that isn't natively rendered (rare; e.g. a rule with `paths` *and* `breaks`) → inject once.
+- A successful `git tag|merge|pull|checkout|switch|branch -d|commit` → re-run the expiry sweep for rules whose `until` could now fire. A `retire` gives one line in context and a re-render.
+- **Fail → fix pairing:** a Bash success in the same task class as a pending failure → append a `dead-end` with `fix`, and add `additionalContext` asking Claude to `twice learn` a one-line lesson if it's a fact about the project. Without that, the plain fail+fix lesson is still kept.
+
+### `PostToolUseFailure` (verified: a failing Bash command fires this, *not* PostToolUse)
+
+- Input has `error: "Exit code N\n<stderr…>"`. Redact it, take the command stem (first two non-flag tokens), and store a pending failure in the session file.
+- A stem that already has a `dead-end` in the ledger → `strike` (`repeat-failure`). On confirm, `promote`, so the next attempt is denied with the fix.
+
+### `Stop`
+
+If a pending candidate was neither recorded (`twice add` / `confirm`) nor dismissed (`twice skip`), and `stop_hook_active` is false → `decision: "block"` with *"twice: you were asked to record '<quote>' — run `twice add …` or `twice skip "<reason>"`."* If it's still pending on the next stop, the regex fallback writes an `origin: inferred` rule (no `breaks`, so it can never block) and clears the pending entry.
+
+## Expiry (Job 2)
+
+| `until` | Retires when | Notes |
+|---|---|---|
+| `tag:<name>` | `git tag --list <name>` is non-empty | headline case |
+| `merge:<branch>` | `git merge-base --is-ancestor <branch> <default>` succeeds | Catches fast-forward merges too. `<default>` = `origin/HEAD` → `main` → `master` → current branch. If the branch no longer exists and was seen before → `stale` ("branch gone; merged?") |
+| `date:YYYY-MM-DD` | today (UTC) > date | |
+| `file:<path>:missing` | the path is absent | |
+| `file:<path>:exists` | the path appears | "until the new config lands" |
+| `never` | — | allowed, flagged by `twice review` if it's unused (decay) |
+
+**Referent staleness:** a referent the record names (path, `package.json#scripts.<x>`, `Makefile#<target>`, `pyproject#scripts.<x>`) that no longer exists → `stale`. The same check runs over the lines of `CLAUDE.md`, nested `CLAUDE.md` files (up to 20 files, depth 3) and `.claude/rules/**/*.md`. For those files nothing is written: the hook asks Claude to propose the fix.
+
+## Scope (Job 3)
+
+`scope.matches(rule, ctx)` is true when one of these holds:
+- `always`;
+- a path in `ctx.paths` matches `scope.paths` (globs, `**` supported);
+- `ctx.task` is in `scope.tasks`;
+- a keyword appears in `ctx.prompt` as a word, case-insensitive.
+
+`twice add` rejects a rule with `always: false` and no scope dimension at all.
+
+## Secret hygiene
+
+`redact.py` runs inside `ledger.append` on every string field, recursively, and on every other file write (`session-*.json`, `debug.log`, rendered rules). It catches:
+- the `./check` patterns: `sk-…`, `sk-ant-…`, `gh[pousr]_…`, `github_pat_…`, `npm_…`, `AKIA…`, `xox[abprs]-…`, PEM private keys, `Bearer …`, URLs with a password before the `@`;
+- JWTs `eyJ….….…`, `sk_live_|sk_test_|rk_live_…`, `AIza…`, `hooks.slack.com/services/…`;
+- `KEY=value` / `key: value` where the key contains password, passwd, pwd, secret, token, api_key, apikey, access_key, private_key, client_secret or auth;
+- natural phrasing: *"the password is X"*, *"token: X"*;
+- long high-entropy strings (≥ 32 chars, mixed character classes);
+- **literal values from the project's `.env*` files** (not `.example` / `.sample` / `.template`). These are read into memory only, never written, and any occurrence of a value of 6+ characters is scrubbed.
+
+A redacted value becomes `[secret removed]`. A record whose `what` becomes empty, or whose text is more than 50 % redacted, is dropped, and `twice add` says so. The plugin never reads `.env*` into a record, and the referent scanner skips them.
+
+## Network and model use
+
+**None by the plugin.** No sockets, no `urllib`, no `curl`, no model API calls, no `claude -p`. Records are filled in by the Claude session the user is already running, which calls the local `twice` command. The README says exactly this.
+
+## Hook API facts (verified 2026-12-05, Claude Code v2.1.332)
+
+- Deny in PreToolUse: `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "…"}}`. The top-level `decision` is deprecated for PreToolUse. `"allow"` skips the permission prompt; deny and ask rules still apply.
+- `additionalContext` (inside `hookSpecificOutput`) reaches Claude for: SessionStart, UserPromptSubmit, PreToolUse (next to the tool result), PostToolUse, PostToolUseFailure, Stop. Plain stdout also counts for SessionStart and UserPromptSubmit.
+- `systemMessage` is shown **to the user only**. Use it for the one-line "kept / retired / blocked" notices, never for reminders meant for Claude.
+- A failing Bash command → `PostToolUseFailure` with `error: "Exit code N\n…"`. PostToolUse gets only successes (`tool_response`: `stdout`, `stderr`, `interrupted`, …).
+- `Stop`: `decision: "block"` + `reason` keeps Claude going; check `stop_hook_active` to avoid loops.
+- Executables in the plugin's `bin/` are on the Bash tool's `PATH` while the plugin is enabled.
+- Hook env: `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_DATA`. These are **not** set in Bash tool calls, so `bin/twice` finds the project from its cwd (the git toplevel).
+- Shell-form hook commands must quote `"${CLAUDE_PLUGIN_ROOT}"`. Use `python3`, never `python` (macOS has no `python`).
+- `.claude/rules/*.md` with `paths:` frontmatter loads only when Claude works with matching files. Without `paths:`, it loads every session. Nested `CLAUDE.md` files load on demand.
+
+## Non-goals
+
+- No daemon, server, port, web UI, vector DB or embeddings.
+- No MCP server: the CLI plus a PreToolUse auto-allow is simpler and works in evals.
+- No writing outside the project tree. No rewriting of the user's own instruction files by a hook.
+- No vendoring of other plugins.
