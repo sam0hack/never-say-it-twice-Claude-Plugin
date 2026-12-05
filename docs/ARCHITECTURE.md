@@ -110,6 +110,7 @@ solution/
     "branch": null                      // glob on the current git branch, e.g. "main"
   },
   "until": "tag:v2.0.0",                // tag:<name> | merge:<branch> | date:YYYY-MM-DD | file:<path>:missing | file:<path>:exists | never
+  "until_meta": null,                   // merge: rules only. {branch, found, tip, was_ancestor} at creation, so a branch with no commits yet isn't "merged"
   "referents": ["db/migrations/", "package.json#scripts.migrate"],   // extracted by `twice add`; checked for staleness
   "enforce": "inject"                   // initial; replay may turn it into "block"
 }
@@ -127,7 +128,8 @@ solution/
 | `promote` | `ref`, `reason` | enforce = block (only if `breaks` is not null) |
 | `supersede` | `old`, `new`, `reason` | old → superseded |
 | `retire` | `ref`, `reason` (e.g. `until tag:v2.0.0 — tag exists`) | → retired |
-| `stale` | `ref`, `reason` (e.g. `package.json has no script "build:prod"`) | → stale (not surfaced, not enforced; listed by `twice review`) |
+| `stale` | `ref`, `reason` (e.g. `package.json has no script "build:prod"`) | → stale (not surfaced, not enforced; listed by `twice review`). Never overrides retired or superseded |
+| `revive` | `ref`, `reason` | → live again (the user kept a stale or retired rule in `twice review`) |
 | `deny` | `ref`, `tool`, `input_hash`, `when` | audit only |
 | `skip` | `candidate`, `reason` | audit only (Claude said a spotted sentence wasn't a lasting rule) |
 
