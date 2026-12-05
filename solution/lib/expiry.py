@@ -4,7 +4,8 @@ until:
   tag:<name>             the tag exists                      -> retire
   merge:<branch>         the branch is merged into the default branch
                          (fast-forward merges count)           -> retire
-                         the branch can't be found             -> stale (ask)
+                         the branch existed and is now gone    -> stale (ask)
+                         the branch doesn't exist yet          -> wait
   date:YYYY-MM-DD        the day has passed (inclusive)        -> retire
   file:<path>:missing    the path is gone                      -> retire
   file:<path>:exists     the path has appeared                 -> retire
@@ -98,7 +99,7 @@ def _check_merge(root, branch, meta):
     if not ref:
         if meta.get("found"):
             return ("stale", "branch {} is gone; was it merged?".format(branch))
-        return ("stale", "branch {} not found".format(branch))
+        return None  # not created yet: wait for it (`twice review` lists these)
     targets = [t for t in default_targets(root) if t not in (branch, "origin/" + branch)]
     merged_into = next((t for t in targets
                         if paths.git(root, "merge-base", "--is-ancestor", ref, t) is not None), None)
