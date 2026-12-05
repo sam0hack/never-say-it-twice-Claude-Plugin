@@ -54,7 +54,10 @@ solution/
     expiry.py                # until: tag / merge / date / file:missing / file:exists / never
     instructions.py          # scan CLAUDE.md, nested CLAUDE.md, .claude/rules/ → referents + imperative lines
     render.py                # ledger → .claude/rules/twice/*.md (pure function, idempotent)
-    session.py               # .twice/session-<id>.json: shown rules, pending candidates, pending failures
+    session.py               # .twice/last-call.json (session id for the CLI) + session-<id>.json (shown, pending)
+    cli.py                   # the `twice` command's logic (bin/twice is a thin wrapper); validates every record
+    owncmd.py                # the strict "is this exactly our own twice call?" check behind the auto-allow
+    referents.py             # files / npm scripts / make targets a rule or instruction line points at
   skills/twice/SKILL.md      # how to call `twice add` well (field guide, examples); loaded on demand
   commands/twice.md          # /twice → show, why, review, retire
   tests/                     # python3 -m unittest: hooks fed JSON on stdin, no model calls
@@ -71,6 +74,7 @@ solution/
       always.md              #   live always-on rules + learned lessons (no `paths:` → loads every session)
       <slug>.md              #   live path-scoped rules, with `paths:` frontmatter → loads only near those files
   .twice/                    # NOT COMMITTED. Contains its own .gitignore with "*".
+    last-call.json           #   session id PreToolUse saw just before allowing a `twice` call (Bash has no session var)
     session-<id>.json        #   shown rules, pending candidates and failures for that session
     debug.log                #   redacted hook errors
 ```
@@ -164,7 +168,12 @@ All hooks share these properties:
 
 ### `PreToolUse`
 
-1. **Own command:** a `Bash` call whose command is exactly `twice <subcommand> …` (an optional single heredoc on stdin; no `;`, `&&`, `|`, backtick or `$(` outside the heredoc body) gets `permissionDecision: "allow"`, so recording never prompts the user.
+1. **Own command** (`owncmd.py`):
+   - A `Bash` call made only of plain `twice <subcommand> …` lines gets `permissionDecision: "allow"`, so recording never prompts the user.
+     - It may open one heredoc on the first line, either `twice add <<'EOF'` or `cat <<'EOF' | twice add`, and the delimiter must be quoted.
+     - The body ends at the first exact delimiter line, as in bash.
+     - Outside quotes there must be no `;`, `&&`, `|`, `$`, backtick or redirect.
+   - A twice *write* call in any other shape is denied with the exact form that works, so Claude retries at once. Live testing showed Claude otherwise hits a permission refusal with no hint, because Claude Code's own scanner flags JSON braces in an unapproved heredoc.
 2. **Breaks check** (`breaks.py`) against live rules:
    - `enforce == block` → `permissionDecision: "deny"` with the provenance block as `permissionDecisionReason`, and a `deny` event.
    - `enforce == inject` → allow, append a `strike` (`violation`), replay; if that promotes the rule, append `promote`. Add `additionalContext`: *"this broke r-… (agreed …). Tell the user. Next time it will be blocked."*
