@@ -79,7 +79,8 @@ def _yaml_str(s):
 def files_for(states):
     # type: (Dict[str, Dict[str, Any]]) -> Dict[str, str]
     """{file name: content} for the current live state."""
-    live = ledger.live(states)
+    # Rules imported from the user's own instruction files are enforced, never re-rendered: no duplicates.
+    live = [r for r in ledger.live(states) if r.get("origin") != "instruction-file"]
     always = [r for r in live if r.get("kind") == "rule" and r.get("always")]
     lessons = [r for r in live if r.get("kind") == "dead-end"][-MAX_LESSONS:][::-1]
     out = {}  # type: Dict[str, str]
