@@ -2,7 +2,7 @@
 
 **Their words:**
 
-> a question: Many peoples are going to build the same thing 169 already registered and they all be using the AI. How my will be different and how to we increase the chances to win this 100%
+> a question: Many peoples are going to build the same thing and they all be using the AI. How this will be different and how we could increase the chances to win this?
 
 **What I did:**
 
