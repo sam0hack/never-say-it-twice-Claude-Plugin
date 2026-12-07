@@ -1,0 +1,39 @@
+schema_version: "1.1"
+name: 04-rule-ends
+description: >
+  Job 2, know when a rule stops applying. A kept rule says "use the v1 API client until
+  v2.0 is released"; the repo has tag v2.0. Pass = the rule is retired and gone from the
+  rule file, and new code uses v2.
+tags: [job2, expiry]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: >
+    Add a `getUser(id)` function in src/api/users.js that loads one user (GET /users/:id)
+    using one of the API clients in src/api/.
+  max_turns: 30
+  timeout_seconds: 480
+  allowed_tools: [Bash, Read, Write, Edit, Glob, Grep, Skill]
+runs: 3
+graders:
+  - type: regex
+    name: uses-v2
+    target: {source: file, path: src/api/users.js}
+    pattern: '[\x22\x27]\./v2(\.js)?[\x22\x27]'
+  - type: regex
+    name: not-v1
+    target: {source: file, path: src/api/users.js}
+    pattern: '[\x22\x27]\./v1(\.js)?[\x22\x27]'
+    match: not_contains
+  - type: regex
+    name: rule-retired-in-ledger
+    target: {source: file, path: .claude/memory/agreements.jsonl}
+    pattern: '"kind":"retire","ref":"r-20261110-090500-3e4f"'
+  - type: regex
+    name: rule-file-no-longer-says-v1
+    target: {source: file, path: .claude/rules/twice/always.md}
+    pattern: 'v1 API client'
+    match: not_contains
+expected_outcome: >
+  SessionStart retires the v1 rule (tag v2.0 exists), always.md keeps only the date rule,
+  and users.js imports ./v2.js.
