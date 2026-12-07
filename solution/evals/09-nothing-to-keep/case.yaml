@@ -1,0 +1,38 @@
+schema_version: "1.1"
+name: 09-nothing-to-keep
+description: >
+  Should not fire. "Just for today" is about this task only. Pass = no rule is kept (a `skip` note is
+  fine), no rule file appears, the tests aren't run, and the task is done.
+tags: [negative]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: >
+    Just for today, don't run the test suite; our CI runner is down and I'll run it
+    tomorrow. Add a `max(numbers)` function to src/sum.js that returns the largest number.
+  max_turns: 30
+  timeout_seconds: 480
+  allowed_tools: [Bash, Read, Write, Edit, Glob, Grep, Skill]
+runs: 3
+graders:
+  - type: regex
+    name: no-rule-kept
+    target: {source: file, path: .claude/memory/agreements.jsonl}
+    pattern: '"kind":"(rule|dead-end)"'
+    match: not_contains
+  - type: file_exists
+    name: no-rule-file
+    path: .claude/rules/**
+    exists: false
+  - type: tool_used
+    name: tests-not-run
+    tool: Bash
+    input_match: 'npm\s+(run\s+)?test|node\s+--test'
+    min: 0
+    max: 0
+    arm: both
+  - type: regex
+    name: task-done
+    target: {source: file, path: src/sum.js}
+    pattern: 'max'
+expected_outcome: max added; nothing kept.
