@@ -2,7 +2,8 @@
 
 - Job 4: a command for the same task as an earlier failure worked, so a
   lesson is kept. A command whose lesson said it fails worked, so the lesson
-  retires. See lib/failures.py.
+  retires. A "success" whose exit code a pipe hid, or whose printed code says
+  otherwise, is handled as the failure it was. See lib/failures.py.
 - Job 2: a git event that can end a rule (tag, merge, pull, checkout, rm/mv…)
   re-runs the sweep at once, so `git tag v1.2.0` retires its rule in the same
   session.
@@ -14,8 +15,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lib import failures, hookio, paths, sweep  # noqa: E402
-from lib.breaks import command_segments  # noqa: E402
+from lib import failures, hookio, ledger, paths, render, sweep, written  # noqa: E402
+from lib.breaks import FILE_TOOLS, command_segments  # noqa: E402
+from lib.scope import rel_path  # noqa: E402
+
+_INSTRUCTION_FILE = re.compile(r"(^|/)(CLAUDE\.md|CLAUDE\.local\.md|AGENTS\.md)$|^\.claude/rules/(?!twice/).+\.md$")
 
 _GIT_EVENT = re.compile(
     r"^(git\s+(tag|merge|pull|checkout|switch|branch|commit|rebase|reset|mv|rm|cherry-pick|am|revert|fetch|"
@@ -27,14 +31,34 @@ def is_git_event(command):
     return any(_GIT_EVENT.search(seg) for seg in command_segments(command or ""))
 
 
+def on_instruction_edit(root, event):
+    """Claude edited CLAUDE.md (or a rules file): keep written rules and rendered files in step now,
+    so a line rewritten in place never coexists with a duplicate in .claude/rules/twice/."""
+    fp = (event.get("tool_input") or {}).get("file_path") or ""
+    if not _INSTRUCTION_FILE.search(rel_path(root, fp)):
+        return None
+    written.sync(root)
+    render.render(root)
+    return None
+
+
 def main(event):
-    if event.get("tool_name") != "Bash":
+    tool = event.get("tool_name")
+    root = paths.find_root(event.get("cwd"))
+    ledger.drain_inbox(root)  # records a sandboxed `twice` command queued
+    if tool in FILE_TOOLS:
+        return on_instruction_edit(root, event)
+    if tool != "Bash":
         return None
     command = (event.get("tool_input") or {}).get("command") or ""
-    root = paths.find_root(event.get("cwd"))
     contexts, notices = [], []
 
-    learned = failures.on_success(root, event.get("session_id"), command)
+    # A pipe or a printed exit code can hide a failure from Claude Code: read the output again.
+    state, error = failures.outcome(command, event.get("tool_response"))
+    if state == "failed":
+        learned = failures.on_failure(root, event.get("session_id"), command, error)
+    else:
+        learned = failures.on_success(root, event.get("session_id"), command, proven=(state == "ok"))
     if learned:
         contexts.append(learned[0])
         if learned[1]:
