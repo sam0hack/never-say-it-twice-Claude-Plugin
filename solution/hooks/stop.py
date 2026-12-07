@@ -20,7 +20,7 @@ from lib.cli import similar_live  # noqa: E402
 def main(event):
     sid = event.get("session_id")
     root = paths.find_root(event.get("cwd"))
-    ledger.drain_inbox(root)  # records a sandboxed `twice` command queued
+    ledger.prepare(root)  # queued lines from a sandboxed `twice`; the clone's copy (other branches, worktrees)
     if not paths.state_dir(root).is_dir():
         return None
     st = session.load(root, sid)
