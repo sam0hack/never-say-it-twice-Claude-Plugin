@@ -24,18 +24,20 @@ DECAY_SESSIONS = 10
 
 def main(event):
     root = paths.find_root(event.get("cwd"))
+    # What Claude Code loaded from .claude/rules/ at startup, before anything here renders. `prepare`
+    # renders too: a new worktree gets its rule files from the clone's copy just now.
+    loaded = render.ids_on_disk(root)
     ledger.prepare(root)  # queued lines from a sandboxed `twice`; the clone's copy (other branches, worktrees)
     sid = event.get("session_id")
     imported = written.sync(root)
     has_ledger = paths.ledger_path(root).is_file()
-    loaded = render.ids_on_disk(root)
     report = sweep.run(root) if has_ledger else {"retired": [], "stale": []}
     if has_ledger:
         render.render(root)
     states = ledger.state(root) if has_ledger else {}
     live = ledger.live(states)
-    # Claude Code read .claude/rules/ before this hook ran: rules rendered just now (a ledger
-    # that arrived without its rendered files, e.g. a merge) would only load next session.
+    # Claude Code read .claude/rules/ before this hook ran: rules rendered just now (a new worktree,
+    # a ledger that arrived without its rendered files, e.g. a merge) would only load next session.
     late = [r for r in live if r["id"] in render.ids_on_disk(root) - loaded]
 
     parts = []
