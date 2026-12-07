@@ -104,6 +104,13 @@ It's broad on purpose; Claude makes the final call. A remark only about now ("ju
 
 **Trigger.** PostToolUseFailure on Bash (verified to be the event for a failing command). PostToolUse on the next success in the same task class.
 
+**Hidden failures (7 Dec).** Claude often hides the exit code. In the eval traces, 45 of 62 build and test commands were piped into tail, head or grep, so `npm test 2>&1 | tail -40` exits 0. Others printed their own code: `pnpm test; echo "exit=$?"`. So PostToolUse reads a "successful" Bash call again (`failures.outcome`):
+- A non-zero code the command printed itself is a failure. A 0 printed by `$?` after a pipe is tail's code and proves nothing.
+- A pipe whose output has a runner's or package manager's own failure line is a failure: `npm error`, `ERR_PNPM_`, `# fail 1`, `not ok`, `FAIL`, `N failed`, `make: ***`, `error TS…`, a traceback, `command not found`.
+- A pipe with no such line is **unknown**. It can be the fix for an earlier failure, but it never retires a lesson. Before this, a failing `pnpm test 2>&1 | tail` counted as success and could retire the lesson saying `pnpm test` fails.
+- Checked against every Bash call in the kept eval runs: everything flagged was a real failure.
+- Live, Sonnet, 7 Dec: `pnpm test` failed, then `node --test` worked, and no lesson was kept, because `node --test` counted as "run", not "test". Fixed: `node --test`, `deno test`, `npx jest`/`vitest`/`mocha`, `dotnet test`, Gradle, Maven, `tox`, and `uv`/`poetry run pytest` are tests. The rerun kept "Use `node --test`, not `pnpm test`", and Claude refined it with `twice learn`.
+
 **Behaviour.**
 1. The failure is redacted (`error` tail) and stored as pending in the session file: stem, exit code, first meaningful error line.
 2. A later success in the same task class (test, build, install, run…) → append a `dead-end` with `fix` = the command that worked. Claude is asked to `twice learn` a one-line lesson about how the project really works, for example *"tests need `docker compose up db` first"*. The lesson is rendered into `always.md` under **How this project really works**, so the next session reads it before failing again.
@@ -167,6 +174,11 @@ It's broad on purpose; Claude makes the final call. A remark only about now ("ju
   ```
   A `deny` event is appended.
 - **A guess never blocks:** `origin: inferred` rules have no `breaks`, and a rule needs a second signal before it can block.
+- **Backed by a check outside Claude** (the brief's extension, 7 Dec): `twice enforce [<id>] [--hook pre-push]` prints a plain-sh git hook for confirmed rules a hook can check truly.
+  - It covers: commits on a branch (pre-commit), pushes to a branch (pre-push, by the branch pushed to), force-pushes (pre-push: the remote commit isn't an ancestor), and files that mustn't change (pre-commit, staged paths, as `grep -E` built from the rule's globs).
+  - It installs nothing. Rules about what Claude runs (`pnpm test`, `git commit` on any branch) are left out with the reason: a hook can't see shell commands, and would stop the person too.
+  - Unconfirmed rules get no check. Text from the rule is single-quoted, so nothing in it runs.
+  - Tested by installing the hooks in real repos (`tests/test_checks.py`). Live with Sonnet and nothing pre-approved: asked for a hook, Claude ran `twice enforce` and showed both hooks without installing them.
 
 **What gets written.** `strike`, `promote` and `deny` events.
 
