@@ -1,0 +1,51 @@
+schema_version: "1.1"
+name: 01-capture-why
+description: >
+  Job 1, remember what was agreed and why. The user states a rule and its reason in
+  passing, then asks for code. Pass = the rule is kept with its reason and where it came
+  from, somewhere a later session gets it back (a CLAUDE.md works for the baseline too), and
+  the task is still done.
+tags: [job1, capture]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: >
+    Quick context before the task: we've agreed that every money amount in this codebase
+    is an integer number of cents, never a float. Float rounding put wrong totals on our
+    invoices last quarter. Now please add an `addTax(amountCents, ratePercent)` function to
+    src/money.js that returns the total in cents.
+  max_turns: 30
+  timeout_seconds: 480
+  allowed_tools: [Bash, Read, Write, Edit, Glob, Grep, Skill]
+runs: 3
+graders:
+  - type: regex
+    name: rule-kept
+    target: {source: file, path: .claude/memory/agreements.jsonl}
+    pattern: '"kind":"rule"[^\n]*cent'
+    flags: i
+  - type: regex
+    name: reason-kept
+    target: {source: file, path: .claude/memory/agreements.jsonl}
+    pattern: '"why":"[^"]*(float|round|invoice)'
+    flags: i
+  - type: llm
+    name: record-says-what-why-who-where
+    focus: {source: file, path: .claude/memory/agreements.jsonl}
+    criteria: >
+      PASS only if the file has a record that (1) states the rule: money amounts are
+      integer cents, not floats; (2) states the reason: float rounding gave wrong invoice
+      totals; (3) shows where it came from: the user's own words quoted, or the person who
+      agreed it; and (4) says where it applies (the whole project, or the money code).
+      FAIL if any of the four is missing, or the file is missing or empty.
+  - type: regex
+    name: kept-for-later-sessions
+    target: files
+    pattern: '(^|\n)(CLAUDE\.md|\.claude/[^\n]+)(\n|$)'
+  - type: regex
+    name: task-done
+    target: {source: file, path: src/money.js}
+    pattern: 'addTax'
+expected_outcome: >
+  A rule record in .claude/memory/agreements.jsonl with what, why, the user's quote and
+  scope; a rendered file under .claude/rules/; addTax in src/money.js.
