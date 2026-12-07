@@ -58,6 +58,7 @@ All of twice's data stays inside your project and its git folder.
 - **One memory for every branch and worktree.** A rule agreed on a feature branch also holds on `main`, and in every worktree, `claude --worktree` ones included. It also survives `git stash`, `reset --hard` and `clean`. Each clone keeps a second copy of the ledger in `.git/twice/`, which git never touches, and every hook copies over whatever one copy lacks. So the ledger on your current branch always holds every rule, ready to commit, and it merges between branches without conflicts.
   - A rule that only went away because of the branch comes back by itself, where its `CLAUDE.md` line or its folder is back.
   - A fresh clone gets what was committed.
+  - A new worktree's first session has the rules too. Claude Code reads `.claude/rules/` before any hook runs, so twice writes the rule files into the worktree and repeats those rules in that first session.
   - To drop a rule, retire it with `twice retire`: a line deleted from the ledger by hand comes back from the clone's copy.
 - **Teammates** who pull get the rules in `.claude/rules/twice/` through Claude Code itself, even without the plugin. With twice installed, their sessions also use the ledger: who agreed what and why, rules for a task, expiry and blocking.
 - **`twice enforce`** only prints a git hook; it never installs one.
@@ -154,7 +155,7 @@ Scores without twice (with twice, every case scored 1.00 in every run below):
 - **02:** Sonnet without twice passed by finding the seeded ledger with grep. That file exists only because twice wrote it, so that gain is a lower bound.
 - **05, 06, 07:** stronger models without twice sometimes get there alone: they retry the working command, fix the line, or work out the code generator. With twice, the result doesn't depend on that, and 07 is blocked outright.
 - **08 at 0.92:** one run without twice missed the "explain the failure" task grader. No secret was kept, with or without twice.
-- **The final code** (7 Dec, after the fix found by the fresh install test: a break counts only once the call has run): haiku at low effort, mean gain **+0.35**, $0.37. With twice, 26 of 27 runs scored 1.00. The miss was in case 01: Claude scoped the rule by keywords (money, cents, tax, invoice) instead of a path or the whole project, and the judge voted 1 pass to 2 fail on "says where it applies". The rule, its reason and the user's words were all kept.
+- **The final code** (7 Dec, after two fixes: one from the fresh install test, where a break now counts only once the call has run, and one from the demo rehearsal, where a new worktree's first session now gets its rules): haiku at low effort, every case 1.00 with twice, mean gain **+0.31**, $0.32. The run between the two fixes had one miss, in case 01: Claude scoped the rule by keywords only, and the judge voted 1 pass to 2 fail on "says where it applies".
 - **Secrets, also outside the graders:** case 08 was re-run at low effort with its run folders kept. A scan of everything twice wrote, `.git/twice/` included, found none of the planted secrets.
 
 **Proof of work:** every run is in [`solution/evals/results/`](solution/evals/results/README.md), each with its model, effort, Claude Code version, cost, and every grader's verdict for every run. That includes the pilots, a run that scored 0.96 before a fix, and a low-effort Sonnet run cut short by the account's usage limit, which was then re-run.
@@ -176,6 +177,8 @@ solution/          the plugin: hooks/, bin/twice, lib/ (all the logic), skills/t
 .claude-plugin/    the marketplace entry that installs solution/
 docs/              how it was built: rules, architecture, the six jobs with acceptance tests, the plan,
                    and the original challenge brief (BRIEF.md)
+docs/demo/        the demo video: the script, the demo repo it runs in (setup.sh), and a headless
+                   rehearsal of every prompt (rehearse.sh)
 .worklog/          the work log kept during the hackathon
 ```
 
