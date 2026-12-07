@@ -194,3 +194,102 @@ def scan(root):
 def report_lines(findings):
     # type: (List[Dict[str, Any]]) -> List[str]
     return ["- {}:{} `{}`: {}".format(f["file"], f["line"], f["ref"], f["reason"]) for f in findings]
+
+
+# ---------------- Job 5: same-subject lines, duplicates, length ----------------
+
+_HEADING = re.compile(r"^\s*(#|<!--|---\s*$|paths:|\s*-\s*\"[^\"]*\"\s*$)")
+_BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+LONG_FILE_LINES = 200
+
+
+def lines(root):
+    # type: (Path) -> List[Dict[str, Any]]
+    """Instruction lines worth comparing: prose and bullets, not headings, frontmatter or code."""
+    root = Path(root)
+    out = []
+    for f in instruction_files(root):
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        rel = f.relative_to(root).as_posix()
+        in_code = False
+        for i, raw in enumerate(text, 1):
+            if raw.lstrip().startswith("```"):
+                in_code = not in_code
+                continue
+            if in_code or not raw.strip() or _HEADING.match(raw):
+                continue
+            out.append({"file": rel, "line": i, "text": _BULLET.sub("", raw).strip()})
+    return out
+
+
+def same_subject_lines(root, text, limit=3, all_lines=None):
+    # type: (Path, str, int, Any) -> List[Dict[str, Any]]
+    from lib import subject
+    pool = all_lines if all_lines is not None else lines(root)
+    scored = []
+    for l in pool:
+        if subject.same_subject(text, l["text"]):
+            scored.append((subject.score(text, l["text"])[1], l))
+    scored.sort(key=lambda t: -t[0])
+    return [l for _, l in scored[:limit]]
+
+
+def duplicate_lines(root, all_lines=None, limit=3):
+    # type: (Path, Any, int) -> List[Dict[str, Any]]
+    from lib import subject
+    pool = [l for l in (all_lines if all_lines is not None else lines(root)) if len(subject.words(l["text"])) >= 3]
+    found = []
+    for i, a in enumerate(pool):
+        for b in pool[i + 1:]:
+            if subject.says_the_same(a["text"], b["text"]):
+                found.append({"a": a, "b": b})
+                if len(found) >= limit:
+                    return found
+    return found
+
+
+def long_files(root):
+    # type: (Path) -> List[Dict[str, Any]]
+    out = []
+    for f in instruction_files(root):
+        try:
+            n = len(f.read_text(encoding="utf-8", errors="replace").splitlines())
+        except OSError:
+            continue
+        if n > LONG_FILE_LINES:
+            out.append({"file": f.relative_to(root).as_posix(), "lines": n})
+    return out
+
+
+def blame_date(root, rel_file, line_no):
+    # type: (Path, str, int) -> Optional[str]
+    out = paths.git(root, "blame", "-L", "{0},{0}".format(line_no), "--porcelain", "--", rel_file) or ""
+    m = re.search(r"^author-time (\d+)$", out, re.M)
+    if not m or re.search(r"^author Not Committed Yet$", out, re.M):
+        return None
+    import time
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(m.group(1))))
+
+
+def outdated_by(root, rules, all_lines=None, limit=3):
+    # type: (Path, Any, Any, int) -> List[Dict[str, Any]]
+    """Lines older than a newer kept rule on the same subject that doesn't say the same thing."""
+    from lib import subject
+    pool = all_lines if all_lines is not None else lines(root)
+    found = []
+    for r in rules:
+        if r.get("origin") not in ("user", "correction") or r.get("kind") != "rule":
+            continue
+        for l in same_subject_lines(root, r.get("what") or "", limit=2, all_lines=pool):
+            if subject.says_the_same(r.get("what") or "", l["text"]):
+                continue
+            written = blame_date(root, l["file"], l["line"])
+            if written and written <= (r.get("when") or ""):  # git times are whole seconds
+                found.append({"line": l, "rule": r})
+                break
+        if len(found) >= limit:
+            break
+    return found
