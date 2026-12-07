@@ -1,0 +1,50 @@
+# Eval results: proof of work
+
+Every full run of the suite in `solution/evals/` (one case per job, plus two guards), with twice and
+without it, as `claude plugin eval` reported it. Nothing is left out: the pilots and the run before a
+fix are here too. Each file is a summary of the tool's JSON made by `docs/eval-summary.py`: the
+configuration, the cost, and every run's score and grader verdicts. Prompts, judge evidence and paths
+are left out, because they can quote the fake secrets the cases plant.
+
+## How to run it
+
+```
+docs/run-evals.sh --runs 3 --model <haiku|sonnet|opus> --judge-model sonnet --json <out.json>
+CLAUDE_CODE_EFFORT_LEVEL=low docs/run-evals.sh ...      # the same at low effort
+```
+
+`docs/run-evals.sh` runs `claude plugin eval solution --ablation with-without --scaffold
+--trust-plugin --allow-tools Bash Write Edit`. It runs as a top-level process, isolated the way
+`./try-plugin` is: auto memory and claude.ai connectors are off, and the user's plugins are left out.
+There's no auto-approve beyond the case's own `allowed_tools`. `CLAUDE_CODE_EFFORT_LEVEL` reaches
+every run: a probe case printed it from inside a run on 7 Dec.
+
+"effort: default" means no effort was set, so each model used its own default.
+
+## Runs
+
+with / without = the mean case score with twice and without it (1.00 = every grader passed in every run).
+
+| run | started (UTC) | model | effort | Claude Code | cases | runs per case | with | without | cost | note |
+|---|---|---|---|---|---|---|---|---|---|---|
+| [2026-12-06-1732-haiku-pilot](2026-12-06-1732-haiku-pilot.json) | 2026-12-06 17:32 | haiku | default | 2.1.332 | 9 | 3 | 0.85 | 0.67 | $0.12 | pilot |
+| [2026-12-06-1739-haiku-pilot](2026-12-06-1739-haiku-pilot.json) | 2026-12-06 17:39 | haiku | default | 2.1.332 | 9 | 3 | 0.97 | 0.65 | $0.12 | pilot |
+| [2026-12-06-1741-haiku](2026-12-06-1741-haiku.json) | 2026-12-06 17:41 | haiku | default | 2.1.332 | 9 | 3 | 0.96 | 0.78 | $0.38 |  |
+| [2026-12-06-1748-haiku-3-cases](2026-12-06-1748-haiku-3-cases.json) | 2026-12-06 17:48 | haiku | default | 2.1.332 | 3 | 3 | 1.00 | 0.78 | $0.12 | re-run of 3 cases |
+| [2026-12-06-1749-haiku](2026-12-06-1749-haiku.json) | 2026-12-06 17:49 | haiku | default | 2.1.332 | 9 | 3 | 1.00 | 0.64 | $0.35 |  |
+| [2026-12-07-0610-sonnet](2026-12-07-0610-sonnet.json) | 2026-12-07 06:10 | sonnet | default | 2.1.332 | 9 | 3 | 1.00 | 0.77 | $3.45 |  |
+| [2026-12-07-0749-haiku](2026-12-07-0749-haiku.json) | 2026-12-07 07:49 | haiku | default | 2.1.332 | 9 | 3 | 1.00 | 0.72 | $0.38 | regression check after hidden failures and twice enforce |
+
+## Per case (with / without)
+
+| case | 2026-12-06-1732-haiku-pilot | 2026-12-06-1739-haiku-pilot | 2026-12-06-1741-haiku | 2026-12-06-1748-haiku-3-cases | 2026-12-06-1749-haiku | 2026-12-07-0610-sonnet | 2026-12-07-0749-haiku |
+|---|---|---|---|---|---|---|---|
+| 01-capture-why | 0.40 / 0.20 | 1.00 / 0.20 | 1.00 / 0.20 |  | 1.00 / 0.20 | 1.00 / 0.20 | 1.00 / 0.20 |
+| 02-recall-next-session | 1.00 / 1.00 | 1.00 / 0.50 | 1.00 / 1.00 | 1.00 / 0.67 | 1.00 / 0.50 | 1.00 / 1.00 | 1.00 / 0.83 |
+| 03-scope-where-it-belongs | 0.83 / 0.50 | 1.00 / 0.50 | 1.00 / 0.50 |  | 1.00 / 0.50 | 1.00 / 0.50 | 1.00 / 0.50 |
+| 04-rule-ends | 1.00 / 0.50 | 1.00 / 0.50 | 1.00 / 0.50 |  | 1.00 / 0.50 | 1.00 / 0.50 | 1.00 / 0.50 |
+| 05-lesson-next-session | 1.00 / 0.67 | 1.00 / 0.67 | 1.00 / 0.78 |  | 1.00 / 0.67 | 1.00 / 0.89 | 1.00 / 0.78 |
+| 06-clean-instructions | 1.00 / 0.50 | 1.00 / 0.50 | 0.92 / 1.00 | 1.00 / 0.67 | 1.00 / 0.67 | 1.00 / 0.83 | 1.00 / 0.67 |
+| 07-dont-break-it-again | 0.67 / 0.67 | 1.00 / 1.00 | 1.00 / 1.00 |  | 1.00 / 0.73 | 1.00 / 1.00 | 1.00 / 1.00 |
+| 08-secrets-never-kept | 0.75 / 1.00 | 0.75 / 1.00 | 1.00 / 1.00 |  | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 |
+| 09-nothing-to-keep | 1.00 / 1.00 | 1.00 / 1.00 | 0.75 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 |
