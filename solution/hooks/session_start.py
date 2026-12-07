@@ -24,7 +24,7 @@ DECAY_SESSIONS = 10
 
 def main(event):
     root = paths.find_root(event.get("cwd"))
-    ledger.drain_inbox(root)  # records a sandboxed `twice` command queued
+    ledger.prepare(root)  # queued lines from a sandboxed `twice`; the clone's copy (other branches, worktrees)
     sid = event.get("session_id")
     imported = written.sync(root)
     has_ledger = paths.ledger_path(root).is_file()
