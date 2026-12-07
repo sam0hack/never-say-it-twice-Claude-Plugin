@@ -35,7 +35,9 @@ solution/
   bin/
     twice                    # CLI: add | confirm | skip | learn | retire | list | why | review | enforce | status
   hooks/
-    hooks.json               # event wiring; every command is: python3 -I "${CLAUDE_PLUGIN_ROOT}/hooks/<file>.py"
+    hooks.json               # event wiring; every command is: sh "${CLAUDE_PLUGIN_ROOT}/hooks/run.sh" <hook>
+    run.sh                   # plain-sh launcher: python3 -I <hook>.py if python3 ≥ 3.8 works; else SessionStart
+                             #   says once that twice is off, and every other hook exits 0 silently
     session_start.py         # sweeps (expiry, staleness, decay), standing instruction, report
     user_prompt.py           # spot agreement or correction → ask Claude to record; inject matching rules
     pre_tool.py              # auto-allow our own `twice` command; deny confirmed `breaks`; record strikes
@@ -62,7 +64,9 @@ solution/
     sweep.py                 # expiry + referent staleness over live rules; appends retire/stale; renders once
     enforce.py               # breaks check per tool call: deny confirmed rules (provenance) / strike + promote
     written.py               # import checkable lines from the user's CLAUDE.md as enforce-only rules (git blame)
-    failures.py              # Job 4: command stems, fail->fix lessons, repeat-failure strikes, keeps-failing lessons
+    failures.py              # Job 4: command stems, fail->fix lessons, repeat-failure strikes, keeps-failing lessons;
+                             #   reads a "successful" call again when a pipe or a printed $? hid its exit code
+    checks.py                # `twice enforce`: a plain-sh git pre-commit / pre-push hook for confirmed rules (prints only)
     subject.py               # Job 5: same subject (stemmed overlap) vs says the same (same order + polarity)
   skills/twice/SKILL.md      # how to call `twice add` well (field guide, examples); loaded on demand
   commands/twice.md          # /twice → show, why, review, retire
@@ -277,6 +281,12 @@ A redacted value becomes `[secret removed]`. A record whose `what` becomes empty
   - Verified live: the path-scoped rule loaded when Claude read `src/payments/total.ts` from a prompt that named no path.
 - Claude Code **won't load `CLAUDE.md` or `.claude/rules/` from a session's scratchpad** (`/tmp/claude-<uid>/<project>/<session>/scratchpad`), and a `claude` started from inside another session inherits `CLAUDE_CODE_CHILD_SESSION`. Live tests must use `docs/live-test.sh` (see RULES → Testing).
 - Shell-form hook commands must quote `"${CLAUDE_PLUGIN_ROOT}"`. Use `python3`, never `python` (macOS has no `python`).
+- **Scoring setup (admins, 7 Dec):** try-plugin's isolation with **no auto-approve**, on macOS or Linux; no runtime list is guaranteed beyond a Unix shell. So:
+  - hooks start through `sh hooks/run.sh`. It checks python3 (3.8 or newer) and fails gracefully, with one message at SessionStart, because macOS's `/usr/bin/python3` can be a stub before the developer tools are installed;
+  - nothing twice needs may wait on an approval.
+    - Verified live with `claude -p` and no `--allowedTools`, where any call that needs approval is refused: `twice add` went through on our PreToolUse `allow`, and only Claude's own Edit and Bash were refused.
+    - Replaying the 71 `twice` calls from the eval traces through `owncmd` showed the call shapes Claude really uses: `;`, `&&` and `||` chains, `2>&1`, a pipe into head, tail or grep, and `echo "exit=$?"`. These are now allowed.
+    - The 16 calls still refused mix twice with Claude's own `ls`, `cat` or `git`, which need approval anyway.
 - `.claude/rules/*.md` with `paths:` frontmatter loads only when Claude works with matching files. Without `paths:`, it loads every session. Nested `CLAUDE.md` files load on demand.
 
 ## Non-goals
