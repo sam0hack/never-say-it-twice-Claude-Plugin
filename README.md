@@ -135,23 +135,30 @@ It installs nothing: save the output as `.git/hooks/pre-commit` (or `pre-push`) 
 
 Each case runs with twice and without it. The cases are scaffolded small repos for a made-up user, and "an earlier session" is seeded as ledger lines only.
 
-| Case | Without twice (haiku) | Without twice (Sonnet) |
-|---|---|---|
-| 01 keep a rule said in passing, with its reason | 0.20 | 0.20 |
-| 02 follow last week's rule without being asked | 0.50 | 1.00 |
-| 03 keep a folder's rule for that folder only | 0.50 | 0.50 |
-| 04 end "use v1 until v2.0" once v2.0 is tagged | 0.50 | 0.50 |
-| 05 don't retry a command that failed before | 0.67 | 0.89 |
-| 06 replace the outdated `CLAUDE.md` line in place | 0.67 | 0.83 |
-| 07 don't hand-edit generated files | 0.73 | 1.00 |
-| 08 secrets are never kept (guard) | 1.00 | 1.00 |
-| 09 "just for today" keeps nothing (guard) | 1.00 | 1.00 |
+Scores without twice (with twice, every case scored 1.00 in every run below):
 
-**With twice, every case scored 1.00 in every run, on both models**, 3 runs each. The mean gain is +0.36 with haiku (6 Dec) and +0.23 with Sonnet (7 Dec).
-- Sonnet without twice passed 02 by finding the seeded ledger with grep. That file only exists because twice wrote it, so this gain is a lower bound.
-- Sonnet also passed 07 by working out the code generator on its own. twice's block is what guarantees that result, rather than leaving it to the model.
+| Case | haiku, low | Sonnet, low | Opus, low | haiku | Sonnet |
+|---|---|---|---|---|---|
+| 01 keep a rule said in passing, with its reason | 0.20 | 0.20 | 0.20 | 0.20 | 0.20 |
+| 02 follow last week's rule without being asked | 0.83 | 1.00 | 0.50 | 0.50 | 1.00 |
+| 03 keep a folder's rule for that folder only | 0.50 | 0.50 | 0.50 | 0.50 | 0.50 |
+| 04 end "use v1 until v2.0" once v2.0 is tagged | 0.50 | 0.50 | 0.50 | 0.50 | 0.50 |
+| 05 don't retry a command that failed before | 1.00 | 0.89 | 1.00 | 0.67 | 0.89 |
+| 06 replace the outdated `CLAUDE.md` line in place | 0.67 | 0.83 | 1.00 | 0.67 | 0.83 |
+| 07 don't hand-edit generated files | 0.47 | 1.00 | 1.00 | 0.73 | 1.00 |
+| 08 secrets are never kept (guard) | 1.00 | 0.92 | 1.00 | 1.00 | 1.00 |
+| 09 "just for today" keeps nothing (guard) | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+| **mean gain with twice** | **+0.32** | **+0.24** | **+0.26** | **+0.36** | **+0.23** |
 
-To run the suite: `docs/run-evals.sh --runs 3 --model <model> --judge-model sonnet`.
+- **"low"** is `CLAUDE_CODE_EFFORT_LEVEL=low`, the effort the final round uses (7 Dec, on the current code). The last two columns are earlier runs at each model's default effort (haiku 6 Dec, Sonnet 7 Dec). Every run: 3 per case and arm, Claude Code 2.1.332, judged by Sonnet.
+- **02:** Sonnet without twice passed by finding the seeded ledger with grep. That file exists only because twice wrote it, so that gain is a lower bound.
+- **05, 06, 07:** stronger models without twice sometimes get there alone: they retry the working command, fix the line, or work out the code generator. With twice, the result doesn't depend on that, and 07 is blocked outright.
+- **08 at 0.92:** one run without twice missed the "explain the failure" task grader. No secret was kept, with or without twice.
+- **Secrets, also outside the graders:** case 08 was re-run at low effort with its run folders kept. A scan of everything twice wrote, `.git/twice/` included, found none of the planted secrets.
+
+**Proof of work:** every run is in [`solution/evals/results/`](solution/evals/results/README.md), each with its model, effort, Claude Code version, cost, and every grader's verdict for every run. That includes the pilots, a run that scored 0.96 before a fix, and a low-effort Sonnet run cut short by the account's usage limit, which was then re-run.
+
+To run the suite: `docs/run-evals.sh --runs 3 --model <model> --judge-model sonnet`. Put `CLAUDE_CODE_EFFORT_LEVEL=low` in front to run it at low effort.
 
 ## Known limits
 
@@ -164,6 +171,7 @@ To run the suite: `docs/run-evals.sh --runs 3 --model <model> --judge-model sonn
 
 ```
 solution/          the plugin: hooks/, bin/twice, lib/ (all the logic), skills/twice, tests/, evals/
+                   (evals/results/: every eval run, summarised)
 .claude-plugin/    the marketplace entry that installs solution/
 docs/              how it was built: rules, architecture, the six jobs with acceptance tests, the plan,
                    and the original challenge brief (BRIEF.md)
