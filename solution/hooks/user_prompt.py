@@ -36,6 +36,7 @@ def main(event):
         return None
     sid = event.get("session_id")
     root = paths.find_root(event.get("cwd"))
+    ledger.drain_inbox(root)  # records a sandboxed `twice` command queued
     has_ledger = paths.ledger_path(root).is_file()
     live = ledger.live(ledger.state(root)) if has_ledger else []
     st = session.load(root, sid) if (has_ledger or paths.state_dir(root).is_dir()) else {}
