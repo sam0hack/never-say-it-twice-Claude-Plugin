@@ -45,7 +45,7 @@ def on_instruction_edit(root, event):
 def main(event):
     tool = event.get("tool_name")
     root = paths.find_root(event.get("cwd"))
-    ledger.drain_inbox(root)  # records a sandboxed `twice` command queued
+    ledger.prepare(root)  # queued lines from a sandboxed `twice`; the clone's copy (other branches, worktrees)
     if tool in FILE_TOOLS:
         return on_instruction_edit(root, event)
     if tool != "Bash":
