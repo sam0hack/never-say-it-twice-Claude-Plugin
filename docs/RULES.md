@@ -23,6 +23,8 @@ WARNs are allowed but you should read each one.
 ## Code style
 
 - **Python 3 stdlib only.** No `pip install` at runtime. Invoke as `python3 -I`, never `python` (macOS has no `python`). No `urllib`, `socket` or `http` imports anywhere.
+- **Hooks start through `sh hooks/run.sh <hook>`**, never python3 directly. When python3 is missing or older than 3.8, the plugin turns off gracefully: one clear message at SessionStart, silence everywhere else. The admins asked for this check and for the requirement in the README.
+- **Nothing twice needs may wait on a tool approval.** The final round runs with no auto-approve. Our own commands get through on the PreToolUse `allow` in `owncmd`. Any new call shape Claude uses for `twice` must pass `is_own_command`, or it waits for an approval nobody may give.
 - **Bash is fine** for glue, but anything with branching or parsing goes in Python.
 - Hook scripts must exit in **< 500 ms** on the happy path. No background processes, no daemons.
 - **Hooks never crash.** Any exception → exit 0 with no output, and the redacted traceback goes to `.twice/debug.log`. A hook error on the grader's screen is a visible failure.
