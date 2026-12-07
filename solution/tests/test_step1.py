@@ -46,16 +46,70 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(manifest["name"], "twice")
         self.assertEqual(manifest["version"], VERSION)
 
-    def test_hook_commands_use_python3_isolated_and_quoted_root(self):
+    def test_hook_commands_go_through_the_sh_launcher_with_a_quoted_root(self):
         hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]
         self.assertIn("SessionStart", hooks)
+        prefix = 'sh "${CLAUDE_PLUGIN_ROOT}/hooks/run.sh" '
         for groups in hooks.values():
             for group in groups:
                 for h in group["hooks"]:
                     cmd = h["command"]
-                    self.assertTrue(cmd.startswith('python3 -I "${CLAUDE_PLUGIN_ROOT}/'), cmd)
-                    rel = cmd.split("${CLAUDE_PLUGIN_ROOT}/", 1)[1].rstrip('"')
-                    self.assertTrue((PLUGIN / rel).is_file(), rel)
+                    self.assertTrue(cmd.startswith(prefix), cmd)
+                    name = cmd[len(prefix):]
+                    self.assertRegex(name, r"^\w+$")
+                    self.assertTrue((PLUGIN / "hooks" / (name + ".py")).is_file(), name)
+
+
+class LauncherTests(unittest.TestCase):
+    """hooks/run.sh: python3 -I when it's usable; otherwise one clear message, never a hook error."""
+
+    def setUp(self):
+        self.project = make_git_repo()
+        self.bin = Path(tempfile.mkdtemp(prefix="twice-path-"))
+        for tool in ("cat", "dirname"):  # all run.sh needs besides sh and python3
+            os.symlink(shutil.which(tool), str(self.bin / tool))
+
+    def tearDown(self):
+        shutil.rmtree(str(self.project), ignore_errors=True)
+        shutil.rmtree(str(self.bin), ignore_errors=True)
+
+    def launch(self, hook, path=None):
+        env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(PLUGIN), CLAUDE_PROJECT_DIR=str(self.project))
+        env.pop("TWICE_DISABLE", None)
+        if path is not None:
+            env["PATH"] = path
+        event = {"hook_event_name": "x", "session_id": "s1", "cwd": str(self.project), "source": "startup"}
+        return subprocess.run(
+            ["/bin/sh", str(PLUGIN / "hooks" / "run.sh"), hook], input=json.dumps(event).encode(),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(self.project), env=env, timeout=10)
+
+    def test_runs_the_hook_with_python3(self):
+        out = self.launch("session_start")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout, run_hook("session_start.py", json.loads(json.dumps(
+            {"hook_event_name": "x", "session_id": "s1", "cwd": str(self.project), "source": "startup"})),
+            self.project).stdout)
+
+    def test_no_python3_session_start_says_so_once_and_other_hooks_stay_silent(self):
+        out = self.launch("session_start", path=str(self.bin))
+        self.assertEqual(out.returncode, 0)
+        msg = json.loads(out.stdout.decode())
+        self.assertIn("Python 3.8 or newer", msg["systemMessage"])
+        self.assertEqual(msg["hookSpecificOutput"]["hookEventName"], "SessionStart")
+        self.assertIn("Do not run `twice`", msg["hookSpecificOutput"]["additionalContext"])
+        for hook in ("user_prompt", "pre_tool", "post_tool", "post_tool_failure", "stop", "instructions_loaded"):
+            out = self.launch(hook, path=str(self.bin))
+            self.assertEqual((out.returncode, out.stdout, out.stderr), (0, b"", b""), hook)
+
+    def test_a_python3_too_old_or_broken_is_the_same_as_none(self):
+        fake = self.bin / "python3"  # like macOS's /usr/bin/python3 stub before the developer tools
+        fake.write_text("#!/bin/sh\necho 'xcode-select: note: No developer tools were found' >&2\nexit 1\n")
+        fake.chmod(0o755)
+        out = self.launch("session_start", path=str(self.bin))
+        self.assertEqual(out.returncode, 0)
+        self.assertIn("systemMessage", json.loads(out.stdout.decode()))
+        out = self.launch("pre_tool", path=str(self.bin))
+        self.assertEqual((out.returncode, out.stdout, out.stderr), (0, b"", b""))
 
     def test_all_python_parses_as_3_8(self):
         """macOS ships python3 3.9 with the Xcode tools: no newer syntax allowed."""
