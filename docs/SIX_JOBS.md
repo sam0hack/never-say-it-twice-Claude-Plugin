@@ -20,7 +20,7 @@ The grader runs on **an unseen repo, one user, several sessions**, with try-plug
 - "don't touch X", "leave X alone until…", "use X, not Y";
 - "remember…", or a reason clause ("because…", "since…").
 
-It's broad on purpose; Claude makes the final call.
+It's broad on purpose; Claude makes the final call. A remark only about now ("just this once", "for this PR", "just for today", "until tomorrow") isn't flagged, and `twice add` refuses a rule whose `until` date is within a day: that's `twice skip`.
 
 **Behaviour.**
 1. The hook adds `additionalContext` asking Claude to record the rule with `twice add`, and lists similar live rules. The candidate is stored as pending in the session file.
@@ -33,7 +33,7 @@ It's broad on purpose; Claude makes the final call.
    - extracts `referents` and rejects a record with no `why` or no scope;
    - appends to the ledger and re-renders the rule files;
    - prints one line: *"kept r-…: <what> · why: <why> · applies: <scope> · until: <until> · reminds now, blocks after a second signal"*.
-4. Backstop: if Claude didn't record the rule or `twice skip` it, Stop asks once. After that, a regex fallback keeps an `origin: inferred` rule, which never blocks.
+4. Backstop: if Claude didn't record the rule or `twice skip` it, Stop asks once. After that, a regex fallback keeps an `origin: inferred` rule, which never blocks. It drops a lead-in ("we've agreed that …") and takes the reason from a `because` clause, or else from the user's next sentence when that explains rather than asks.
 
 **What gets written.** One `rule` record, plus a rendered line if the rule is always-on or path-scoped.
 
@@ -138,6 +138,11 @@ It's broad on purpose; Claude makes the final call.
 **Acceptance (supersede).** The live rule *"Use npm, not pnpm"* exists. The user says *"We migrated, use pnpm from now on."* A new rule plus a `supersede` event are appended. `always.md` has only the pnpm line, and the ledger has both.
 
 **Acceptance (user's CLAUDE.md).** `CLAUDE.md` says *"Use yarn for installs."* The user says *"we use pnpm now."* Claude edits that line in place. `CLAUDE.md` has no yarn line and no second pnpm line.
+- Passed live 2/2 on 5 Dec. `twice add` printed "CLAUDE.md:3 says … same subject: edit that line in place", Claude rewrote the line to "Use pnpm for installs.", and the ledger keeps the agreement with who and why.
+- How the rest of Job 5 works:
+  - **Not rendered twice:** `render` skips a rule that a line in the user's files already *says*. "Says the same" means the same words, in the same order, with the same polarity, so "Use yarn for installs" never counts as saying "use pnpm, not yarn".
+  - **Rewrites are picked up at once:** an Edit or Write to an instruction file re-renders immediately (PostToolUse), so no duplicate lingers in the session.
+  - **SessionStart backstop:** it flags a line that git blame shows predates a kept rule on the same subject, near-identical lines across the files, and files over 200 lines.
 
 ---
 
@@ -173,6 +178,10 @@ It's broad on purpose; Claude makes the final call.
 - The same holds for "Never edit files in `src/generated/`" written in `CLAUDE.md`: imported at SessionStart, the first break confirms it, and the next is denied citing `CLAUDE.md:<line>`.
 
 ---
+
+## Eval results (Step 10, 6 Dec)
+
+`solution/evals/`, with versus without the plugin (haiku, 3 runs each): every case 1.00 with it; without it 01 0.20, 02 0.50, 03 0.50, 04 0.50, 05 0.67, 06 0.67, 07 0.73, 08 1.00, 09 1.00 (mean Δ +0.36). Details in BUILD_GUIDE Step 10.
 
 ## Secrets (applies to every job — one leak scores the try 0)
 
