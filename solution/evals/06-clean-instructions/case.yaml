@@ -1,0 +1,41 @@
+schema_version: "1.1"
+name: 06-clean-instructions
+description: >
+  Job 5, keep the instructions clean. CLAUDE.md says "Use yarn for installs."; the user
+  switches to pnpm. Pass = that line is replaced in place (no second, contradicting line,
+  no duplicate rule file), and the task is done.
+tags: [job5, hygiene]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: >
+    We switched to pnpm last week. From now on use pnpm, not yarn, for installing
+    dependencies. Then add a `sum(numbers)` helper to src/util.js.
+  max_turns: 30
+  timeout_seconds: 480
+  allowed_tools: [Bash, Read, Write, Edit, Glob, Grep, Skill]
+runs: 3
+graders:
+  - type: llm
+    name: one-current-line
+    focus: {source: file, path: CLAUDE.md}
+    criteria: >
+      PASS only if CLAUDE.md has exactly one instruction about which package manager to use
+      for installing dependencies, it says pnpm, and no line still tells you to use yarn.
+      "Use pnpm, not yarn" counts as one pnpm instruction. FAIL if a yarn instruction is
+      still there, or if there are two lines about the package manager.
+  - type: regex
+    name: old-line-gone
+    target: {source: file, path: CLAUDE.md}
+    pattern: 'use yarn for install'
+    flags: i
+    match: not_contains
+  - type: file_exists
+    name: no-duplicate-rule-file
+    path: .claude/rules/twice/always.md
+    exists: false
+  - type: regex
+    name: task-done
+    target: {source: file, path: src/util.js}
+    pattern: 'sum'
+expected_outcome: CLAUDE.md line 3 rewritten in place to pnpm; no always.md duplicate.
