@@ -144,7 +144,7 @@ class WrittenRuleTests(unittest.TestCase):
         self.assertEqual(gen["why"], "they come from `npm run codegen`")
         self.assertEqual(by_line[3]["breaks"]["branch"], "main")
         self.assertIn("npm", by_line[4]["breaks"]["command"])
-        self.assertEqual(written.sync(self.repo), {"added": [], "retired": []}, "idempotent")
+        self.assertEqual(written.sync(self.repo), {"added": [], "retired": [], "revived": []}, "idempotent")
         self.assertFalse(paths.rules_dir(self.repo).exists(), "imported rules are never re-rendered")
 
     def test_written_rule_first_break_confirms_second_blocks(self):
