@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lib import failures, hookio, paths  # noqa: E402
+from lib import failures, hookio, ledger, paths  # noqa: E402
 
 
 def main(event):
@@ -17,6 +17,7 @@ def main(event):
         return None
     command = (event.get("tool_input") or {}).get("command") or ""
     root = paths.find_root(event.get("cwd"))
+    ledger.drain_inbox(root)  # records a sandboxed `twice` command queued
     out = failures.on_failure(root, event.get("session_id"), command, str(event.get("error") or ""),
                               bool(event.get("is_interrupt")))
     if not out:
