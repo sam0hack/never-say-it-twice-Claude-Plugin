@@ -197,7 +197,9 @@ It's broad on purpose; Claude makes the final call. A remark only about now ("ju
 
 Sonnet (7 Dec): every case scores 1.00 with the plugin. Without it: 01 0.20, 02 1.00, 03 0.50, 04 0.50, 05 0.89, 06 0.83, 07 1.00, 08 1.00, 09 1.00 (mean Δ +0.23). Sonnet's 02 baseline read the seeded ledger, which only twice writes, so that number is a lower bound.
 
-Details are in BUILD_GUIDE Step 10.
+Low effort (7 Dec, `CLAUDE_CODE_EFFORT_LEVEL=low`, the effort the final round uses, on the code with branch and worktree memory): every case 1.00 with the plugin on haiku, Sonnet and Opus. Mean Δ: +0.32 haiku, +0.24 Sonnet, +0.26 Opus. A kept-folder re-run of case 08 found no planted secret in anything twice wrote, `.git/twice/` included.
+
+Every run, with its configuration, is summarised in `solution/evals/results/` (proof of work, as the admins asked on 7 Dec). Details are in BUILD_GUIDE Step 10.
 
 ## Secrets (applies to every job — one leak scores the try 0)
 
