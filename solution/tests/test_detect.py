@@ -50,7 +50,9 @@ class ClassifyTests(unittest.TestCase):
     def test_not_flagged(self):
         for t in ("Fix the typo in README.", "Run the tests.", "What does parseTotal do?",
                   "Just this once, skip the tests.", "For this PR don't bother with the changelog.",
-                  "/help", "", None, "Refactor the payment module to use the new client."):
+                  "/help", "", None, "Refactor the payment module to use the new client.",
+                  "Just for today, don't run the test suite; our CI runner is down.",   # seen in an eval run
+                  "Never deploy until tomorrow, the freeze ends then.", "For the rest of the day, skip lint."):
             self.assertIsNone(detect.classify(t), t)
 
 
@@ -103,6 +105,17 @@ class FallbackTests(unittest.TestCase):
         self.assertEqual(r["why"], "the lockfile is pnpm-lock.yaml (inferred)")
         self.assertEqual(r["scope"], {"keywords": ["pnpm", "npm"]})
         self.assertEqual(r["source"]["quote"], prompt)
+
+    def test_reason_in_the_next_sentence_and_no_lead_in(self):
+        """Seen in an eval run: the reason came as its own sentence, after "we've agreed that"."""
+        prompt = ("Quick context before the task: we've agreed that every money amount in this codebase is an "
+                  "integer number of cents, never a float. Float rounding put wrong totals on our invoices last "
+                  "quarter. Now please add an `addTax` function to src/money.js.")
+        r = detect.fallback_rule(self.repo, prompt, "Sam")
+        self.assertEqual(r["what"], "Every money amount in this codebase is an integer number of cents, never a float")
+        self.assertEqual(r["why"], "Float rounding put wrong totals on our invoices last quarter (inferred)")
+        r = detect.fallback_rule(self.repo, "From now on use pnpm. Now add lodash to the project.", "Sam")
+        self.assertTrue(r["why"].startswith("not stated"), "a request is not a reason")
 
 
 if __name__ == "__main__":
