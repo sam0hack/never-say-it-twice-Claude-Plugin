@@ -63,6 +63,7 @@ solution/
     enforce.py               # breaks check per tool call: deny confirmed rules (provenance) / strike + promote
     written.py               # import checkable lines from the user's CLAUDE.md as enforce-only rules (git blame)
     failures.py              # Job 4: command stems, fail->fix lessons, repeat-failure strikes, keeps-failing lessons
+    subject.py               # Job 5: same subject (stemmed overlap) vs says the same (same order + polarity)
   skills/twice/SKILL.md      # how to call `twice add` well (field guide, examples); loaded on demand
   commands/twice.md          # /twice → show, why, review, retire
   tests/                     # python3 -m unittest: hooks fed JSON on stdin, no model calls
@@ -81,10 +82,13 @@ solution/
   .twice/                    # NOT COMMITTED. Contains its own .gitignore with "*".
     last-call.json           #   session id PreToolUse saw just before allowing a `twice` call (Bash has no session var)
     session-<id>.json        #   shown rules, pending candidates and failures for that session
+    usage.json, failures.json#   sessions per rule (decay) and failing commands across sessions
+    inbox/                   #   records a sandboxed `twice` couldn't write to .claude/; the next hook moves them
     debug.log                #   redacted hook errors
 ```
 
 - **One ledger.** Rule state is computed by replaying events. The ledger is never edited in place.
+- **When the shell can't write `.claude/`** (Claude Code's Bash sandbox), `twice` queues each line in `.twice/inbox/`. `read_all` counts queued lines at once, so dedupe and promotion still work, and the next hook (hooks run outside the sandbox) appends them and renders.
 - **Rendered rules are a view.** `render.py` rewrites `.claude/rules/twice/` from the live ledger after every state change, so a retired or superseded rule's line disappears, and the ledger keeps the history. That is Job 5 by construction. A file is only written when its content changed, so `git status` stays quiet.
 - **Task- and keyword-scoped rules** are not rendered: a rendered file without `paths:` loads every session, which would break Job 3. They live in the ledger and arrive through hooks.
 - **The user's own `CLAUDE.md`** is never rewritten by a hook. When a line goes stale or is contradicted, the hook tells Claude, and Claude proposes an in-place Edit (the brief: "the person accepts every change your plugin proposes").
@@ -163,6 +167,8 @@ All hooks share these properties:
      - Live testing showed the first wording, "propose a fix", made Claude ask in chat; an automated grader may never answer that. The Edit's permission prompt *is* the proposal the person accepts.
      - A path only counts as stale if git history shows it once existed. That keeps examples in docs from raising false alarms, and moved files get "now at …?".
    - Always-on rules are **not** repeated here: `always.md` already loads natively.
+     - The exception: rules this sweep *rendered* (ids in the files after render, minus the ids that were on disk before it). Claude Code reads `.claude/rules/` **before** SessionStart runs (verified live: a ledger with no rendered file gave Claude nothing that session), so those are repeated once, a path-scoped one with "applies only to …". This covers a ledger that arrived without its rendered files (a merge) and the eval cases, which seed only ledger lines.
+   - The standing line names the full path of `bin/twice` for shells where the plugin's `bin/` isn't on `PATH` (seen in `claude plugin eval` runs).
 3. On `source: compact`, re-inject anything this session had already shown, because compaction dropped it.
 
 ### `UserPromptSubmit`
@@ -180,6 +186,8 @@ All hooks share these properties:
 1. **Own command** (`owncmd.py`):
    - A `Bash` call made only of plain `twice <subcommand> …` lines gets `permissionDecision: "allow"`, so recording never prompts the user.
      - It may open one heredoc on the first line, either `twice add <<'EOF'` or `cat <<'EOF' | twice add`, and the delimiter must be quoted.
+     - Or pass the JSON as one single-quoted argument, `twice add '{…}'` (it may span lines). That needs no temp file, for shells that can't create one for a heredoc (zsh in `claude plugin eval` runs: "can't create temp file for here document").
+     - The command may be `twice`, our own `bin/twice` by full path, or `python3 <that path>`; the path must resolve to this plugin's own file.
      - The body ends at the first exact delimiter line, as in bash.
      - Outside quotes there must be no `;`, `&&`, `|`, `$`, backtick or redirect.
    - A twice *write* call in any other shape is denied with the exact form that works, so Claude retries at once. Live testing showed Claude otherwise hits a permission refusal with no hint, because Claude Code's own scanner flags JSON braces in an unapproved heredoc.
@@ -194,11 +202,13 @@ Note: PreToolUse `additionalContext` lands **next to the tool result**, i.e. aft
 
 - `Read` / `Glob` / `Grep` on a path in a live rule's `scope.paths` that isn't natively rendered (rare; e.g. a rule with `paths` *and* `breaks`) → inject once.
 - A successful `git tag|merge|pull|checkout|switch|branch -d|commit` → re-run the expiry sweep for rules whose `until` could now fire. A `retire` gives one line in context and a re-render.
+- An Edit or Write to `CLAUDE.md`, `AGENTS.md` or `.claude/rules/**` (not twice's own) → re-import the written rules and re-render. A line rewritten in place then never coexists with a duplicate rendered line.
 - **Fail → fix pairing:** a Bash success in the same task class as a pending failure → append a `dead-end` with `fix`, and add `additionalContext` asking Claude to `twice learn` a one-line lesson if it's a fact about the project. Without that, the plain fail+fix lesson is still kept.
 
 ### `PostToolUseFailure` (verified: a failing Bash command fires this, *not* PostToolUse)
 
 - Input has `error: "Exit code N\n<stderr…>"`. Redact it, take the command stem (first two non-flag tokens), and store a pending failure in the session file.
+- Not learned from: exploring commands (`ls`, `grep`, `git status`…), inline one-liners (`node -e`, `python3 -c`), and an error that is only Claude Code's own bookkeeping (`…/cwd-XXXX: Read-only file system`, when the shell's temp dir isn't writable every command reports exit 1 whatever it did).
 - A stem that already has a `dead-end` in the ledger → `strike` (`repeat-failure`). On confirm, `promote`, so the next attempt is denied with the fix.
 
 ### `Stop`
@@ -254,7 +264,12 @@ A redacted value becomes `[secret removed]`. A record whose `what` becomes empty
 - `systemMessage` is shown **to the user only**. Use it for the one-line "kept / retired / blocked" notices, never for reminders meant for Claude.
 - A failing Bash command → `PostToolUseFailure` with `error: "Exit code N\n…"`. PostToolUse gets only successes (`tool_response`: `stdout`, `stderr`, `interrupted`, …).
 - `Stop`: `decision: "block"` + `reason` keeps Claude going; check `stop_hook_active` to avoid loops.
-- Executables in the plugin's `bin/` are on the Bash tool's `PATH` while the plugin is enabled.
+- Executables in the plugin's `bin/` are on the Bash tool's `PATH` while the plugin is enabled, in normal sessions. Not in `claude plugin eval` runs (v2.1.332), hence the full-path fallback.
+- `claude plugin eval` (v2.1.332) sandbox, seen in our runs:
+  - Claude's Bash can't run `git` (permission denied), and the plugin's `bin/` isn't on its `PATH`.
+  - Runs live in `$TMPDIR/claude-eval-*`, but the sandbox also denies writes to all of `/tmp`, and that wins. Under `/tmp`, Bash can't write the workspace at all, and every command reports exit 1 (the shell can't save its cwd). `docs/run-evals.sh` sets `TMPDIR` outside `/tmp`, which fixes both.
+  - Hooks run outside the sandbox (git works there).
+  - Hence the fallbacks: the full path to `bin/twice`, JSON as an argument, the git-free root and `who`, and the `.twice/inbox/` queue when `.claude/` isn't writable.
 - Hook env: `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_DATA`. These are **not** set in Bash tool calls, so `bin/twice` finds the project from its cwd (the git toplevel).
 - The Bash tool **does** get `CLAUDE_CODE_SESSION_ID` in a top-level session, and `twice` uses it for `source.session`. `.twice/last-call.json`, written by our PreToolUse, is the fallback.
 - `InstructionsLoaded` fires for `.claude/rules/` files.
