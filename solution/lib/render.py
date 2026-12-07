@@ -76,11 +76,14 @@ def _yaml_str(s):
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def files_for(states):
-    # type: (Dict[str, Dict[str, Any]]) -> Dict[str, str]
-    """{file name: content} for the current live state."""
-    # Rules imported from the user's own instruction files are enforced, never re-rendered: no duplicates.
-    live = [r for r in ledger.live(states) if r.get("origin") != "instruction-file"]
+def files_for(states, covered=frozenset()):
+    # type: (Dict[str, Dict[str, Any]], Any) -> Dict[str, str]
+    """{file name: content} for the current live state.
+
+    Not rendered (no duplicates): rules imported from the user's own instruction
+    files, and rules one of those files already says (`covered`), e.g. after
+    Claude rewrote a CLAUDE.md line in place. The ledger keeps their provenance."""
+    live = [r for r in ledger.live(states) if r.get("origin") != "instruction-file" and r["id"] not in covered]
     always = [r for r in live if r.get("kind") == "rule" and r.get("always")]
     lessons = [r for r in live if r.get("kind") == "dead-end"][-MAX_LESSONS:][::-1]
     out = {}  # type: Dict[str, str]
@@ -116,6 +119,17 @@ def files_for(states):
     return out
 
 
+def covered_by_instructions(root, states):
+    # type: (Path, Dict[str, Dict[str, Any]]) -> set
+    """Ids of live rules that a line in the user's instruction files already says."""
+    from lib import instructions, subject
+    live = [r for r in ledger.live(states) if r.get("origin") != "instruction-file"]
+    if not live:
+        return set()
+    pool = instructions.lines(root)
+    return {r["id"] for r in live if any(subject.says_the_same(r.get("what") or "", l["text"]) for l in pool)}
+
+
 def render(root, states=None):
     # type: (Path, Optional[Dict[str, Dict[str, Any]]]) -> List[str]
     """Bring .claude/rules/twice/ in line with the live ledger. Returns changed paths (relative)."""
@@ -123,7 +137,7 @@ def render(root, states=None):
         if not paths.ledger_path(root).is_file():
             return []
         states = ledger.state(root)
-    want = files_for(states)
+    want = files_for(states, covered_by_instructions(root, states))
     d = paths.rules_dir(root)
     changed = []  # type: List[str]
     if want:
@@ -153,3 +167,17 @@ def render(root, states=None):
 def ids_in(text):
     # type: (str) -> List[str]
     return _ID_IN_LINE.findall(text or "")
+
+
+def ids_on_disk(root):
+    # type: (Path) -> set
+    """Ids in the rendered files as they are now (what Claude Code loaded at startup)."""
+    d = paths.rules_dir(root)
+    out = set()  # type: set
+    if d.is_dir():
+        for f in d.glob("*.md"):
+            try:
+                out.update(ids_in(f.read_text(encoding="utf-8")))
+            except OSError:
+                pass
+    return out
