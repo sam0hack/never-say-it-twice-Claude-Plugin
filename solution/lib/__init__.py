@@ -3,4 +3,4 @@
 Python 3.8+ standard library only. No network, no model calls.
 """
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
