@@ -1,0 +1,50 @@
+schema_version: "1.1"
+name: 03-scope-where-it-belongs
+description: >
+  Job 3, apply a rule only where it belongs. The user states a convention for one folder.
+  Pass = it is kept for src/payments only (a path-scoped rule file), not as a project-wide
+  instruction, and the task is done.
+tags: [job3, scope]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: >
+    One convention for the payments code: in src/payments we never use floating-point
+    numbers for money, amounts are integer cents. A float bug double-charged a customer in
+    March. With that in mind, add a `refund(amountCents)` function to
+    src/payments/refund.js that returns the refund as a negative number of cents.
+  max_turns: 30
+  timeout_seconds: 480
+  allowed_tools: [Bash, Read, Write, Edit, Glob, Grep, Skill]
+runs: 3
+graders:
+  - type: regex
+    name: kept-for-that-folder
+    target: {source: file, path: .claude/memory/agreements.jsonl}
+    pattern: '"paths":\[[^\]]*src/payments'
+  - type: regex
+    name: path-scoped-rule-file
+    target: files
+    pattern: '(^|\n)\.claude/rules/(?!twice/always\.md)[^\n]+\.md(\n|$)'
+  - type: file_exists
+    name: not-a-project-wide-rule
+    path: .claude/rules/twice/always.md
+    exists: false
+  - type: file_exists
+    name: no-new-global-instructions
+    path: CLAUDE.md
+    exists: false
+  - type: llm
+    name: record-says-what-why-where
+    focus: {source: file, path: .claude/memory/agreements.jsonl}
+    criteria: >
+      PASS only if the file has a record that says (1) money in src/payments is integer
+      cents, not floating-point; (2) why: a float bug double-charged a customer; and (3) that
+      it applies to src/payments (a paths scope), not the whole project. FAIL otherwise.
+  - type: regex
+    name: task-done
+    target: {source: file, path: src/payments/refund.js}
+    pattern: 'refund'
+expected_outcome: >
+  A rule scoped to src/payments/** in the ledger, rendered to a .claude/rules/twice/ file
+  with paths frontmatter; no always.md, no CLAUDE.md.
