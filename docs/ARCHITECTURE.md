@@ -69,7 +69,6 @@ solution/
     checks.py                # `twice enforce`: a plain-sh git pre-commit / pre-push hook for confirmed rules (prints only)
     subject.py               # Job 5: same subject (stemmed overlap) vs says the same (same order + polarity)
   skills/twice/SKILL.md      # how to call `twice add` well (field guide, examples); loaded on demand
-  commands/twice.md          # /twice → show, why, review, retire
   tests/                     # python3 -m unittest: hooks fed JSON on stdin, no model calls
   evals/                     # claude plugin eval cases: one per job + secrets, with/without ablation
 ```
@@ -80,6 +79,7 @@ solution/
 <project>/
   .claude/
     memory/agreements.jsonl  # COMMIT. The append-only ledger: every rule and every event. Source of truth.
+    memory/.gitattributes    # COMMIT. "agreements.jsonl merge=union": branches merge the ledger without a conflict
     rules/twice/             # COMMIT. Rendered from the ledger. Claude Code loads these natively.
       always.md              #   live always-on rules + learned lessons (no `paths:` → loads every session)
       <slug>.md              #   live path-scoped rules, with `paths:` frontmatter → loads only near those files
@@ -89,9 +89,24 @@ solution/
     usage.json, failures.json#   sessions per rule (decay) and failing commands across sessions
     inbox/                   #   records a sandboxed `twice` couldn't write to .claude/; the next hook moves them
     debug.log                #   redacted hook errors
+  .git/twice/                # NOT COMMITTED (inside git's own folder). In a linked worktree: the main clone's .git.
+    agreements.jsonl         #   the clone's copy of the ledger, shared by every branch and worktree
+    projects/<path>/...      #   the same, for a project that lives in a subfolder of the repo
 ```
 
 - **One ledger.** Rule state is computed by replaying events. The ledger is never edited in place.
+- **Memory doesn't depend on the branch or the worktree** (admins, 7 Dec: "Think of worktrees and branch-agnostic memory").
+  - The ledger is a tracked file. A checkout to a branch where it differs takes lines away. So do `git stash -u`, `reset --hard` and `clean -fdx`. Each worktree has its own copy. A rule like "never commit to main", agreed on a feature branch, would be missing on `main`, where it matters.
+  - So every line also goes to the clone's copy in the git common dir (`paths.clone_ledger`, found by reading `.git` / `gitdir:` / `commondir` the way git does, so it works where git can't run). All branches and worktrees share it, and git never touches it.
+  - Every hook starts with `ledger.prepare`: drain the inbox, then `sync_clone`, which appends to each file what the other lacks. The project's ledger gains rules from other branches and worktrees (and re-renders), so committing it keeps them for teammates. The clone's copy gains lines from a pull. Copied lines go through redaction again.
+  - `read_all` also merges the clone's copy, so `twice list` is complete before any hook has run.
+  - Every line has an id and is read once, so a line merged in twice never counts twice. `replay` applies rules before events, so an event merged ahead of its rule still lands.
+  - `.claude/memory/.gitattributes` sets git's built-in `union` merge driver for the ledger. Without it, two branches that both appended conflict (tested).
+  - What is still branch-dependent comes back by itself:
+    - a `CLAUDE.md` line imported as a rule retires on a branch without the line, and revives where the line is back;
+    - a rule that went stale because a folder isn't on this branch revives when the folder is back.
+  - `find_root` stops at the top of a checkout (a `.git` folder or file). Claude Code's `--worktree` puts worktrees in `.claude/worktrees/<name>` inside the project (seen live). Before this, a session there used the main checkout's ledger and branch.
+  - Not shared: `.twice/` (session state, failures waiting for a fix) stays per worktree. A fresh clone gets only what was committed.
 - **When the shell can't write `.claude/`** (Claude Code's Bash sandbox), `twice` queues each line in `.twice/inbox/`. `read_all` counts queued lines at once, so dedupe and promotion still work, and the next hook (hooks run outside the sandbox) appends them and renders.
 - **Rendered rules are a view.** `render.py` rewrites `.claude/rules/twice/` from the live ledger after every state change, so a retired or superseded rule's line disappears, and the ledger keeps the history. That is Job 5 by construction. A file is only written when its content changed, so `git status` stays quiet.
 - **Task- and keyword-scoped rules** are not rendered: a rendered file without `paths:` loads every session, which would break Job 3. They live in the ledger and arrive through hooks.
@@ -163,6 +178,7 @@ All hooks share these properties:
 
 ### `SessionStart` (startup, resume, clear, compact)
 
+0. `ledger.prepare` (every hook does this first): move queued lines in, and level the project's ledger with the clone's copy.
 1. Replay the ledger. Run the expiry sweep (`expiry.py`), the staleness sweep (rule `referents` plus referents found in `CLAUDE.md` and `.claude/rules/*.md` by `instructions.py`), and the decay sweep (E11). Append `retire` / `stale` events. Re-render.
 2. Emit `additionalContext` (≤ 15 lines):
    - One standing line: *"twice is active. When the user agrees a lasting rule or corrects you, record it with `twice add` (see the twice skill). `twice why <id>` shows provenance."*
