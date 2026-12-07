@@ -4,6 +4,10 @@ PreToolUse auto-allows only commands that pass this check, so it's strict.
 Every line of the command must be a plain `twice <subcommand> ...` call:
 - outside quotes, words use only plain characters: no ; & | ` $ > < ( ) * ? ~ ! # { } \;
 - inside double quotes there is no $ ` \ (no expansion).
+A line may also chain such calls with `;`, `&&` or `||`, with plain `echo` calls
+between them, and a call may end in `2>&1` and one pipe into head, tail or grep
+(`twice add --help 2>&1 | head -60; echo "exit=$?"`). Claude writes them that way
+(seen in evals), and a refused call waits for an approval nobody may give.
 
 The first line may open one heredoc (`twice add <<'EOF'`, or
 `cat <<'EOF' | twice add`), and its delimiter must be quoted, so the shell
@@ -15,11 +19,12 @@ again be plain `twice` calls.
 Anything else falls through to Claude Code's normal permission rules.
 """
 
+import os
 import re
 from typing import List, Optional
 
 SUBCOMMANDS = frozenset(("add", "confirm", "skip", "learn", "retire", "revive", "list", "why",
-                         "review", "status", "--version", "--help", "-h"))
+                         "review", "status", "enforce", "--version", "--help", "-h"))
 WRITE_SUBCOMMANDS = ("add", "learn", "confirm", "skip", "retire", "revive")
 _START = re.compile(
     r"\A(?P<head>[^\n]*?)<<(?P<dash>-?)[ \t]*(?P<q>['\"])(?P<delim>[A-Za-z_][A-Za-z0-9_]*)(?P=q)[ \t]*\Z")
@@ -69,16 +74,92 @@ def _words(s):
     return words
 
 
+_OWN_BIN = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "bin", "twice"))
+
+
+def _exe_len(words):
+    # type: (List[str]) -> int
+    """How many leading words name our command: `twice`, our own bin/twice by full path
+    (for shells where the plugin's bin/ isn't on PATH), or `python3 <that path>`. 0 if neither."""
+    if not words:
+        return 0
+    if words[0] == "twice" or (words[0].endswith("/twice") and os.path.realpath(words[0]) == _OWN_BIN):
+        return 1
+    if words[0] in ("python3", "python") and len(words) > 1 and os.path.realpath(words[1]) == _OWN_BIN:
+        return 2
+    return 0
+
+
 def _plain_twice(line):
     # type: (str) -> bool
     words = _words(line.strip())
-    return bool(words) and words[0] == "twice" and (len(words) == 1 or words[1] in SUBCOMMANDS)
+    n = _exe_len(words or [])
+    return n > 0 and (len(words) == n or words[n] in SUBCOMMANDS)
+
+
+def _split(line, ops):
+    # type: (str, tuple) -> List[str]
+    """Split a line at any of `ops` outside quotes (longest first). Other operators stay in
+    place, so `_words` refuses them."""
+    segs, cur, quote, i = [], [], None, 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        else:
+            op = next((o for o in ops if line.startswith(o, i)), None)
+            if op:
+                segs.append("".join(cur))
+                cur = []
+                i += len(op)
+                continue
+        cur.append(ch)
+        i += 1
+    segs.append("".join(cur))
+    return segs
+
+
+_STDERR = re.compile(r"\s+2>&1\s*\Z")
+FILTERS = ("head", "tail", "grep")  # read stdin, write stdout, nothing else
+
+
+def _plain_echo(seg):
+    # type: (str) -> bool
+    words = _words(seg.strip().replace("$?", "0"))  # `echo "exit=$?"`: the status, nothing runs
+    return bool(words) and words[0] == "echo"
+
+
+def _own_call(seg):
+    # type: (str) -> bool
+    """`twice ...`, optionally `2>&1`, optionally piped into head, tail or grep."""
+    parts = _split(seg, ("|",))
+    if len(parts) > 2:
+        return False
+    if len(parts) == 2:
+        words = _words(parts[1].strip())
+        if not words or words[0] not in FILTERS:
+            return False
+    return _plain_twice(_STDERR.sub("", parts[0]))
+
+
+def _plain_line(line):
+    # type: (str) -> bool
+    """One own call, or several chained with `;`, `&&` or `||`, with plain echoes between."""
+    segs = _split(line, ("&&", "||", ";"))
+    if len(segs) == 1:
+        return _own_call(line)
+    return (all(s.strip() and (_own_call(s) or _plain_echo(s)) for s in segs)
+            and any(_own_call(s) for s in segs))
 
 
 def is_own_command(command):
     # type: (object) -> bool
     if not isinstance(command, str) or not command.strip():
         return False
+    if "<<" not in command and "\n" in command.strip() and _plain_twice(command):
+        return True  # one call whose single-quoted JSON argument spans lines
     lines = command.strip().split("\n")
     first, rest = lines[0], lines[1:]
     m = _CAT_START.match(first) or _START.match(first)
@@ -97,9 +178,10 @@ def is_own_command(command):
         if end is None:
             return False
         rest = rest[end + 1:]
-    elif "<<" in first or not _plain_twice(first):
+    elif "<<" in first or not _plain_line(first):
         return False
-    return all(not line.strip() or ("<<" not in line and _plain_twice(line)) for line in rest)
+    return all(not line.strip() or ("<<" not in line and (_plain_line(line) or _plain_echo(line)))
+               for line in rest)
 
 
 def is_malformed_write(command):
