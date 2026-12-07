@@ -26,7 +26,7 @@ GENERATED_LINE = "- Never edit files in `src/generated/`; they come from `npm ru
 
 def hook(name, repo, sid="s1", **extra):
     ev = dict({"session_id": sid, "cwd": str(repo), "hook_event_name": name}, **extra)
-    script = {"SessionStart": "session_start.py", "PreToolUse": "pre_tool.py"}[name]
+    script = {"SessionStart": "session_start.py", "PreToolUse": "pre_tool.py", "PostToolUse": "post_tool.py"}[name]
     p = run_hook(script, ev, repo)
     assert p.returncode == 0, p.stderr
     return json.loads(p.stdout) if p.stdout else {}
@@ -123,9 +123,10 @@ class BranchTests(unittest.TestCase):
         git(self.repo, "checkout", "-q", "feature")
         hook("SessionStart", self.repo, source="startup")
         self.assertEqual(ledger.state(self.repo)[rid]["status"], "live", "the line is back, so is the rule")
-        out = hook("PreToolUse", self.repo, tool_name="Edit",
-                   tool_input={"file_path": str(self.repo / "src" / "generated" / "api.ts")})
+        edit = {"file_path": str(self.repo / "src" / "generated" / "api.ts")}
+        out = hook("PreToolUse", self.repo, tool_name="Edit", tool_input=edit)
         self.assertFalse(denied(out), "first break confirms; it doesn't block yet")
+        hook("PostToolUse", self.repo, tool_name="Edit", tool_input=edit, tool_response=edit)
         out = hook("PreToolUse", self.repo, tool_name="Edit",
                    tool_input={"file_path": str(self.repo / "src" / "generated" / "api.ts")})
         self.assertTrue(denied(out), out)
