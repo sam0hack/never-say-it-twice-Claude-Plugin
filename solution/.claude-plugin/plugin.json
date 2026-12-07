@@ -1,6 +1,7 @@
 {
   "name": "twice",
-  "version": "0.1.0",
+  "version": "0.1.1",
+  "icon": "./logo/logo.png"
   "description": "Learns an agreement, returns it once when it matters, retires it when it stops being true, and blocks the command that would break it.",
   "author": { "name": "sam0hack" },
   "repository": "https://github.com/sam0hack/never-say-it-twice-Claude-Plugin",
