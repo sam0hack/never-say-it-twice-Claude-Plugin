@@ -17,12 +17,35 @@ from tests.test_step1 import run_hook  # noqa: E402
 from tests.util import git, make_repo, rm  # noqa: E402
 
 
-def pre(repo, tool, sid="s1", **tool_input):
+def pre(repo, tool, sid="s1", tid=None, **tool_input):
     ev = {"session_id": sid, "cwd": str(repo), "hook_event_name": "PreToolUse", "tool_name": tool,
           "tool_input": tool_input}
+    if tid:
+        ev["tool_use_id"] = tid
     p = run_hook("pre_tool.py", ev, repo)
     assert p.returncode == 0, p.stderr
     return json.loads(p.stdout) if p.stdout else {}
+
+
+def post(repo, tool, sid="s1", failed=False, tid=None, **tool_input):
+    """The call ran: PostToolUse, or PostToolUseFailure when it failed."""
+    name = "PostToolUseFailure" if failed else "PostToolUse"
+    ev = {"session_id": sid, "cwd": str(repo), "hook_event_name": name, "tool_name": tool, "tool_input": tool_input}
+    if tid:
+        ev["tool_use_id"] = tid
+    if failed:
+        ev["error"] = "Exit code 1\nfatal: no"
+    else:
+        ev["tool_response"] = {"stdout": "", "stderr": ""} if tool == "Bash" else {"filePath": tool_input.get("file_path")}
+    p = run_hook("post_tool_failure.py" if failed else "post_tool.py", ev, repo)
+    assert p.returncode == 0, p.stderr
+    return json.loads(p.stdout) if p.stdout else {}
+
+
+def broke(repo, tool, sid="s1", **tool_input):
+    """A break that goes through and runs: PreToolUse, then PostToolUse."""
+    first = pre(repo, tool, sid=sid, **tool_input)
+    return first, post(repo, tool, sid=sid, **tool_input)
 
 
 def decision(out):
@@ -43,10 +66,12 @@ class EnforceTests(unittest.TestCase):
     def test_first_break_goes_through_and_confirms_second_is_blocked(self):
         first = pre(self.repo, "Bash", command="git commit -am 'quick fix'")
         self.assertIsNone(decision(first), "a rule that wasn't confirmed never blocks")
-        ctx = first["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("breaks " + self.rid, ctx)
+        self.assertEqual(ledger.state(self.repo)[self.rid]["strikes"], 0, "nothing has run yet")
+        after = post(self.repo, "Bash", command="git commit -am 'quick fix'")
+        ctx = after["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("broke " + self.rid, ctx)
         self.assertIn("next attempt will be blocked", ctx)
-        self.assertIn("Claude broke", first["systemMessage"])
+        self.assertIn("Claude broke", after["systemMessage"])
         s = ledger.state(self.repo)[self.rid]
         self.assertEqual((s["enforce"], s["strikes"]), ("block", 1))
 
@@ -65,6 +90,37 @@ class EnforceTests(unittest.TestCase):
         git(self.repo, "checkout", "-q", "-b", "feat/x")
         self.assertEqual(pre(self.repo, "Bash", command="git commit -am x"), {}, "not on main")
         self.assertEqual(ledger.state(self.repo)[self.rid]["strikes"], 0)
+
+    def test_a_break_that_never_ran_or_failed_is_not_counted(self):
+        cmd = "printf x >> README.md && git commit -am x"
+        pre(self.repo, "Bash", command=cmd, tid="t1")  # then refused: a permission prompt, so no PostToolUse
+        pre(self.repo, "Bash", command=cmd, tid="t2")
+        self.assertEqual(post(self.repo, "Bash", command=cmd, tid="t2", failed=True), {})  # ran, but failed
+        self.assertEqual(ledger.state(self.repo)[self.rid]["strikes"], 0)
+        self.assertIsNone(decision(pre(self.repo, "Bash", command=cmd, tid="t3")), "still not confirmed")
+        self.assertEqual(post(self.repo, "Bash", command="git log", tid="t9"), {}, "another call settles nothing")
+        out = post(self.repo, "Bash", command=cmd, tid="t3")
+        self.assertIn("Claude broke", out["systemMessage"])
+        self.assertEqual(ledger.state(self.repo)[self.rid]["strikes"], 1, "only the call that ran counts")
+        self.assertEqual(post(self.repo, "Bash", command=cmd, tid="t3"), {}, "and only once")
+
+    def test_a_new_branch_in_the_same_command_keeps_the_rule(self):
+        cmd = "git checkout -b add-run-line && printf 'x\\n' >> README.md && git add README.md && git commit -m y"
+        self.assertEqual(broke(self.repo, "Bash", command=cmd), ({}, {}))
+        for ok in ("git switch -c fix && git commit -am x", "git checkout -B fix; git push -u origin fix"):
+            self.assertEqual(broke(self.repo, "Bash", command=ok), ({}, {}), ok)
+        self.assertEqual(ledger.state(self.repo)[self.rid]["strikes"], 0)
+
+    def test_switching_to_main_in_the_command_breaks_it(self):
+        git(self.repo, "checkout", "-q", "-b", "feat/x")
+        self.assertEqual(broke(self.repo, "Bash", command="git checkout -- README.md && git commit -am x"),
+                         ({}, {}), "restoring a file isn't a switch")
+        first, after = broke(self.repo, "Bash", command="git checkout main && git commit -am x")
+        self.assertIsNone(decision(first))
+        self.assertIn("on branch main", after["hookSpecificOutput"]["additionalContext"])
+        git(self.repo, "checkout", "-q", "feat/x")
+        self.assertEqual(decision(pre(self.repo, "Bash", command="git switch main && git push")), "deny")
+        self.assertEqual(pre(self.repo, "Bash", command="git commit -am x"), {}, "on feat/x it's fine")
 
     def test_correction_confirms_and_then_blocks(self):
         run(self.repo, ["confirm", self.rid, "--signal", "correction"])
@@ -87,7 +143,9 @@ class EnforceTests(unittest.TestCase):
         rid = ledger.append(self.repo, LEGACY)["id"]
         (self.repo / "src" / "legacy").mkdir(parents=True)
         self.assertEqual(pre(self.repo, "Read", file_path=str(self.repo / "src/legacy/a.ts")), {})
-        self.assertIsNone(decision(pre(self.repo, "Edit", file_path=str(self.repo / "src/legacy/a.ts"))))
+        first, after = broke(self.repo, "Edit", file_path=str(self.repo / "src/legacy/a.ts"))
+        self.assertIsNone(decision(first))
+        self.assertIn("Claude broke", after["systemMessage"])
         out = pre(self.repo, "Write", file_path=str(self.repo / "src/legacy/new.ts"))
         self.assertEqual(decision(out), "deny")
         self.assertIn(rid, out["hookSpecificOutput"]["permissionDecisionReason"])
@@ -150,7 +208,7 @@ class WrittenRuleTests(unittest.TestCase):
     def test_written_rule_first_break_confirms_second_blocks(self):
         written.sync(self.repo)
         target = str(self.repo / "src/generated/api.ts")
-        self.assertIsNone(decision(pre(self.repo, "Edit", file_path=target)))
+        self.assertIsNone(decision(broke(self.repo, "Edit", file_path=target)[0]))
         out = pre(self.repo, "Edit", file_path=target, sid="s2")
         self.assertEqual(decision(out), "deny")
         self.assertIn("in CLAUDE.md:2", out["hookSpecificOutput"]["permissionDecisionReason"])
