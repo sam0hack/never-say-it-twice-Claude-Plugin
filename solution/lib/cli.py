@@ -5,13 +5,15 @@ hook lets these calls through without a permission prompt. Every record is
 checked here: it must say why, quote the user, say where it applies, and
 carry a `breaks` pattern that is narrow enough to block safely.
 
-Exit codes: 0 ok · 2 invalid input · 3 looks like an existing rule · 4 dropped (secret)
+Exit codes: 0 ok · 1 no check fits (enforce) · 2 invalid input · 3 looks like an existing rule ·
+4 dropped (secret)
 """
 
 import argparse
 import json
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -68,6 +70,10 @@ Fields
   source_file, source_line   optional: for a rule written in CLAUDE.md
 
 Never put a secret value (password, key, token) in any field; say where it lives instead.
+
+If the shell can't make the heredoc ("can't create temp file"), pass the same JSON as one
+single-quoted argument instead, writing any ' inside it as \u0027:
+  twice add '{"what": "...", ...}'
 """
 
 LEARN_SCHEMA = r"""twice learn: keep a lesson from something that failed. Pass JSON on stdin:
@@ -79,11 +85,24 @@ twice learn <<'EOF'
 EOF
 
 lesson and why are required. stem is the command (first words) that failed, fix the one that worked.
+
+If the shell can't make the heredoc ("can't create temp file"), pass the same JSON as one
+single-quoted argument instead, writing any ' inside it as \u0027:
+  twice learn '{"lesson": "...", ...}'
 """
 
 
 class Invalid(Exception):
     pass
+
+
+def _days_until(day):
+    # type: (str) -> int
+    import datetime
+    try:
+        return (datetime.date(*(int(x) for x in day.split("-"))) - datetime.date.today()).days
+    except (ValueError, TypeError):
+        return 99
 
 
 # ---------- helpers ----------
@@ -274,6 +293,9 @@ def build_rule(root, data):
             verdict = expiry.check(root, {"until": until})
             if verdict:
                 raise Invalid("until {!r} is already true ({}): the rule would end at once".format(until, verdict[1]))
+            if kind == "date" and _days_until(arg) <= 1:
+                raise Invalid("until {!r} ends within a day: that's about the current task, not a lasting rule. "
+                              "Don't keep it; run `twice skip \"<why>\"` instead".format(until))
 
     rec = {
         "kind": "rule", "what": what, "why": why, "who": paths.user_name(root), "origin": origin,
@@ -305,15 +327,24 @@ def similar_live(states, rec, exclude=None):
 
 # ---------- commands ----------
 
+_JSON_ARG = []  # type: List[str]
+
+
 def _read_stdin_json():
     # type: () -> Any
-    if sys.stdin is None or sys.stdin.isatty():
-        raise Invalid("pass the JSON on stdin, e.g. twice add <<'EOF' {...} EOF (see --help)")
-    raw = sys.stdin.read()
+    """The record: one JSON argument (`twice add '{...}'`) or JSON on stdin (a heredoc).
+    The argument form needs no temp file, for shells whose temp dir isn't writable."""
+    if _JSON_ARG:
+        raw, where = _JSON_ARG[0], "the argument"
+    else:
+        if sys.stdin is None or sys.stdin.isatty():
+            raise Invalid("pass the JSON on stdin, e.g. twice add <<'EOF' {...} EOF, or as one argument: "
+                          "twice add '{...}' (see --help)")
+        raw, where = sys.stdin.read(), "stdin"
     try:
         return json.loads(raw)
     except ValueError as e:
-        raise Invalid("stdin is not valid JSON: {}".format(e))
+        raise Invalid("{} is not valid JSON: {}".format(where, e))
 
 
 def cmd_add(root, args):
@@ -342,12 +373,22 @@ def cmd_add(root, args):
         ledger.append(root, {"kind": "supersede", "old": old, "new": stored["id"],
                              "reason": "replaced by a newer agreement"})
     session.resolve_pending(root, session.last_session(root))
+    from lib import instructions  # late: instructions imports referents/paths only, but keep cli light
+    clash = instructions.same_subject_lines(root, _rule_text(stored), limit=2)
+    for l in clash:
+        warnings.append(
+            "{}:{} says \"{}\": same subject. If the new rule replaces it, edit that line in place to say the new "
+            "rule (don't add a second line); if it already says the same, leave it.".format(
+                l["file"], l["line"], l["text"][:120]))
     _print_kept(stored, old, warnings)
     return 0
 
 
 def _print_kept(s, superseded, warnings):
     print("twice kept {}: {}".format(s["id"], s["what"]))
+    if s.get("_queued"):
+        print("  (this shell can't write .claude/, so it's queued in .twice/inbox/; twice's hook moves it into "
+              "the ledger when this command finishes: nothing more to do)")
     print("  why: {} · who: {} · applies: {} · until: {}".format(
         s["why"], s["who"], describe_scope(s), s.get("until") or "never"))
     b = describe_breaks(s.get("breaks"))
@@ -505,6 +546,10 @@ def cmd_why(root, args):
     print("  session: {}".format(src.get("session") or "unknown"))
     print("  applies: {}".format(describe_scope(s)))
     print("  breaks:  {}".format(describe_breaks(s.get("breaks")) or "nothing checkable (never blocks)"))
+    from lib import checks
+    fits = sorted({hook for hook, _ in checks.plan(s)[0]})
+    if fits:
+        print("  check:   `twice enforce {}` prints a git {} hook for it".format(s["id"], " and ".join(fits)))
     print("  until:   {}".format(s.get("until") or "never"))
     print("  state:   {} · {} · {} strike(s) · {} denial(s)".format(
         s["status"], "blocks" if s["enforce"] == "block" else "reminds", s["strikes"], s["denies"]))
@@ -558,6 +603,48 @@ def cmd_status(root, args):
     return 0
 
 
+def cmd_enforce(root, args):
+    """Print a git hook that backs confirmed rules (lib/checks.py). Installs nothing."""
+    from lib import checks
+    states = ledger.state(root)
+    rules = [states[resolve_id(states, args.id)]] if args.id else ledger.live(states)
+    by_hook = {h: [] for h in checks.HOOKS}  # type: Dict[str, List[Any]]
+    left_out = []
+    for r in rules:
+        fits, why_not = checks.plan(r)
+        for hook, kind in fits:
+            by_hook[hook].append((r, kind))
+        if why_not:
+            left_out.append((r, why_not))
+    hook = args.hook or next((h for h in checks.HOOKS if by_hook[h]), None)
+    if not hook or not by_hook[hook]:
+        if args.id and left_out:
+            sys.stderr.write("twice: no check for {} (\"{}\"): {}.\n".format(rules[0]["id"], rules[0]["what"],
+                                                                         left_out[0][1]))
+        else:
+            sys.stderr.write("twice: no confirmed rule fits a {}.\n".format("git " + hook + " hook" if hook
+                                                                           else "git hook"))
+            for r, why in left_out:
+                sys.stderr.write("  {} (\"{}\"): {}\n".format(r["id"], r["what"][:60], why))
+        return 1
+    sys.stdout.write(checks.script(hook, by_hook[hook], time.strftime("%Y-%m-%d", time.gmtime())))
+    note = ["", "twice: that is a git {} hook for {} confirmed rule{}. Nothing was installed.".format(
+        hook, len(by_hook[hook]), "" if len(by_hook[hook]) == 1 else "s"),
+        "  To use it, save it as .git/hooks/{} and make it executable (chmod +x), or add it to the hook tool "
+        "the project uses.".format(hook)]
+    other = [h for h in checks.HOOKS if h != hook and by_hook[h]]
+    for h in other:
+        note.append("  {} also fit{} a {} hook: twice enforce{} --hook {}".format(
+            ", ".join(r["id"] for r, _ in by_hook[h]), "s" if len(by_hook[h]) == 1 else "",
+            h, " " + args.id if args.id else "", h))
+    if not args.id:
+        for r, why in left_out:
+            if r.get("status") == "live" and r.get("enforce") == "block":
+                note.append("  left out {} (\"{}\"): {}".format(r["id"], r["what"][:60], why))
+    sys.stderr.write("\n".join(note) + "\n")
+    return 0
+
+
 def parser():
     p = argparse.ArgumentParser(prog="twice", description="Read and write this project's agreements.")
     p.add_argument("--version", action="version", version="twice " + VERSION)
@@ -584,6 +671,9 @@ def parser():
     w.add_argument("id")
     sub.add_parser("review", help="rules that need a human decision")
     sub.add_parser("status", help="where the memory lives and what it holds")
+    e = sub.add_parser("enforce", help="print a git hook that backs confirmed rules (installs nothing)")
+    e.add_argument("id", nargs="?")
+    e.add_argument("--hook", choices=("pre-commit", "pre-push"))
     return p
 
 
@@ -591,7 +681,7 @@ COMMANDS = {"add": cmd_add, "confirm": cmd_confirm, "skip": cmd_skip, "learn": c
             "retire": lambda r, a: _status_event(r, a, "retire"),
             "revive": lambda r, a: _status_event(r, a, "revive"),
             "list": cmd_list, "why": cmd_why, "review": cmd_review, "status": cmd_status,
-            "allow-once": cmd_allow_once}
+            "allow-once": cmd_allow_once, "enforce": cmd_enforce}
 
 
 def main(argv, cwd=None):
@@ -603,6 +693,9 @@ def main(argv, cwd=None):
     args, extra = p.parse_known_args(argv)
     if extra and args.cmd not in ("add", "learn"):
         p.error("unrecognized arguments: " + " ".join(extra))
+    del _JSON_ARG[:]
+    if args.cmd in ("add", "learn"):
+        _JSON_ARG.extend(a for a in extra if a.lstrip().startswith("{"))
     if not args.cmd:
         p.print_help()
         return 0
