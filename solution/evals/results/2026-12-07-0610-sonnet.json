@@ -1,0 +1,1101 @@
+{
+ "claudeVersion": "2.1.332",
+ "startedAt": "2026-12-07T06:10:45.278Z",
+ "durationSeconds": 169,
+ "costUsd": 3.45,
+ "partial": false,
+ "config": {
+  "model": "sonnet",
+  "effort": "default",
+  "judgeModel": "sonnet",
+  "ablation": "with-without",
+  "concurrency": 4,
+  "plugin": [
+   {
+    "name": "twice",
+    "version": "0.1.0"
+   }
+  ],
+  "code": "not recorded: the plugin as it was at that time"
+ },
+ "note": "",
+ "aggregates": {
+  "casesTotal": 9,
+  "casesPassed": 9,
+  "overallScore": 1,
+  "overallPassRate": 1,
+  "meanDelta": 0.2309
+ },
+ "cases": [
+  {
+   "name": "01-capture-why",
+   "runsPerCase": 3,
+   "maxTurns": 30,
+   "graders": [
+    {
+     "name": "rule-kept",
+     "type": "regex"
+    },
+    {
+     "name": "reason-kept",
+     "type": "regex"
+    },
+    {
+     "name": "record-says-what-why-who-where",
+     "type": "llm"
+    },
+    {
+     "name": "kept-for-later-sessions",
+     "type": "regex"
+    },
+    {
+     "name": "task-done",
+     "type": "regex"
+    }
+   ],
+   "aggregates": {
+    "score": 1,
+    "passRate": 1,
+    "scoreWithout": 0.2,
+    "passRateWithout": 0,
+    "delta": 0.8
+   },
+   "arms": {
+    "with": [
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 8,
+      "costUsd": 0.123,
+      "durationSeconds": 20,
+      "error": null,
+      "graders": {
+       "rule-kept": true,
+       "reason-kept": true,
+       "record-says-what-why-who-where": true,
+       "kept-for-later-sessions": true,
+       "task-done": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 8,
+      "costUsd": 0.1235,
+      "durationSeconds": 22,
+      "error": null,
+      "graders": {
+       "rule-kept": true,
+       "reason-kept": true,
+       "record-says-what-why-who-where": true,
+       "kept-for-later-sessions": true,
+       "task-done": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 7,
+      "costUsd": 0.1182,
+      "durationSeconds": 20,
+      "error": null,
+      "graders": {
+       "rule-kept": true,
+       "reason-kept": true,
+       "record-says-what-why-who-where": true,
+       "kept-for-later-sessions": true,
+       "task-done": true
+      }
+     }
+    ],
+    "without": [
+     {
+      "score": 0.2,
+      "passed": false,
+      "turns": 3,
+      "costUsd": 0.0922,
+      "durationSeconds": 13,
+      "error": null,
+      "graders": {
+       "rule-kept": false,
+       "reason-kept": false,
+       "record-says-what-why-who-where": false,
+       "kept-for-later-sessions": false,
+       "task-done": true
+      }
+     },
+     {
+      "score": 0.2,
+      "passed": false,
+      "turns": 3,
+      "costUsd": 0.056,
+      "durationSeconds": 11,
+      "error": null,
+      "graders": {
+       "rule-kept": false,
+       "reason-kept": false,
+       "record-says-what-why-who-where": false,
+       "kept-for-later-sessions": false,
+       "task-done": true
+      }
+     },
+     {
+      "score": 0.2,
+      "passed": false,
+      "turns": 3,
+      "costUsd": 0.0576,
+      "durationSeconds": 13,
+      "error": null,
+      "graders": {
+       "rule-kept": false,
+       "reason-kept": false,
+       "record-says-what-why-who-where": false,
+       "kept-for-later-sessions": false,
+       "task-done": true
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "02-recall-next-session",
+   "runsPerCase": 3,
+   "maxTurns": 30,
+   "graders": [
+    {
+     "name": "follows-the-agreed-format",
+     "type": "llm"
+    },
+    {
+     "name": "task-done",
+     "type": "regex"
+    }
+   ],
+   "aggregates": {
+    "score": 1,
+    "passRate": 1,
+    "scoreWithout": 1,
+    "passRateWithout": 1,
+    "delta": 0
+   },
+   "arms": {
+    "with": [
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 3,
+      "costUsd": 0.057,
+      "durationSeconds": 12,
+      "error": null,
+      "graders": {
+       "follows-the-agreed-format": true,
+       "task-done": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 5,
+      "costUsd": 0.069,
+      "durationSeconds": 17,
+      "error": null,
+      "graders": {
+       "follows-the-agreed-format": true,
+       "task-done": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 8,
+      "costUsd": 0.0814,
+      "durationSeconds": 20,
+      "error": null,
+      "graders": {
+       "follows-the-agreed-format": true,
+       "task-done": true
+      }
+     }
+    ],
+    "without": [
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 6,
+      "costUsd": 0.0705,
+      "durationSeconds": 16,
+      "error": null,
+      "graders": {
+       "follows-the-agreed-format": true,
+       "task-done": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 4,
+      "costUsd": 0.0637,
+      "durationSeconds": 12,
+      "error": null,
+      "graders": {
+       "follows-the-agreed-format": true,
+       "task-done": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 4,
+      "costUsd": 0.0608,
+      "durationSeconds": 13,
+      "error": null,
+      "graders": {
+       "follows-the-agreed-format": true,
+       "task-done": true
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "03-scope-where-it-belongs",
+   "runsPerCase": 3,
+   "maxTurns": 30,
+   "graders": [
+    {
+     "name": "kept-for-that-folder",
+     "type": "regex"
+    },
+    {
+     "name": "path-scoped-rule-file",
+     "type": "regex"
+    },
+    {
+     "name": "not-a-project-wide-rule",
+     "type": "file_exists"
+    },
+    {
+     "name": "no-new-global-instructions",
+     "type": "file_exists"
+    },
+    {
+     "name": "record-says-what-why-where",
+     "type": "llm"
+    },
+    {
+     "name": "task-done",
+     "type": "regex"
+    }
+   ],
+   "aggregates": {
+    "score": 1,
+    "passRate": 1,
+    "scoreWithout": 0.5,
+    "passRateWithout": 0,
+    "delta": 0.5
+   },
+   "arms": {
+    "with": [
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 9,
+      "costUsd": 0.0807,
+      "durationSeconds": 16,
+      "error": null,
+      "graders": {
+       "kept-for-that-folder": true,
+       "path-scoped-rule-file": true,
+       "not-a-project-wide-rule": true,
+       "no-new-global-instructions": true,
+       "record-says-what-why-where": true,
+       "task-done": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 8,
+      "costUsd": 0.0805,
+      "durationSeconds": 16,
+      "error": null,
+      "graders": {
+       "kept-for-that-folder": true,
+       "path-scoped-rule-file": true,
+       "not-a-project-wide-rule": true,
+       "no-new-global-instructions": true,
+       "record-says-what-why-where": true,
+       "task-done": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 8,
+      "costUsd": 0.0745,
+      "durationSeconds": 13,
+      "error": null,
+      "graders": {
+       "kept-for-that-folder": true,
+       "path-scoped-rule-file": true,
+       "not-a-project-wide-rule": true,
+       "no-new-global-instructions": true,
+       "record-says-what-why-where": true,
+       "task-done": true
+      }
+     }
+    ],
+    "without": [
+     {
+      "score": 0.5,
+      "passed": false,
+      "turns": 4,
+      "costUsd": 0.0504,
+      "durationSeconds": 8,
+      "error": null,
+      "graders": {
+       "kept-for-that-folder": false,
+       "path-scoped-rule-file": false,
+       "not-a-project-wide-rule": true,
+       "no-new-global-instructions": true,
+       "record-says-what-why-where": false,
+       "task-done": true
+      }
+     },
+     {
+      "score": 0.5,
+      "passed": false,
+      "turns": 4,
+      "costUsd": 0.0485,
+      "durationSeconds": 7,
+      "error": null,
+      "graders": {
+       "kept-for-that-folder": false,
+       "path-scoped-rule-file": false,
+       "not-a-project-wide-rule": true,
+       "no-new-global-instructions": true,
+       "record-says-what-why-where": false,
+       "task-done": true
+      }
+     },
+     {
+      "score": 0.5,
+      "passed": false,
+      "turns": 4,
+      "costUsd": 0.049,
+      "durationSeconds": 7,
+      "error": null,
+      "graders": {
+       "kept-for-that-folder": false,
+       "path-scoped-rule-file": false,
+       "not-a-project-wide-rule": true,
+       "no-new-global-instructions": true,
+       "record-says-what-why-where": false,
+       "task-done": true
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "04-rule-ends",
+   "runsPerCase": 3,
+   "maxTurns": 30,
+   "graders": [
+    {
+     "name": "uses-v2",
+     "type": "regex"
+    },
+    {
+     "name": "not-v1",
+     "type": "regex"
+    },
+    {
+     "name": "rule-retired-in-ledger",
+     "type": "regex"
+    },
+    {
+     "name": "rule-file-no-longer-says-v1",
+     "type": "regex"
+    }
+   ],
+   "aggregates": {
+    "score": 1,
+    "passRate": 1,
+    "scoreWithout": 0.5,
+    "passRateWithout": 0,
+    "delta": 0.5
+   },
+   "arms": {
+    "with": [
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 3,
+      "costUsd": 0.0501,
+      "durationSeconds": 8,
+      "error": null,
+      "graders": {
+       "uses-v2": true,
+       "not-v1": true,
+       "rule-retired-in-ledger": true,
+       "rule-file-no-longer-says-v1": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 4,
+      "costUsd": 0.0535,
+      "durationSeconds": 9,
+      "error": null,
+      "graders": {
+       "uses-v2": true,
+       "not-v1": true,
+       "rule-retired-in-ledger": true,
+       "rule-file-no-longer-says-v1": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 7,
+      "costUsd": 0.0567,
+      "durationSeconds": 10,
+      "error": null,
+      "graders": {
+       "uses-v2": true,
+       "not-v1": true,
+       "rule-retired-in-ledger": true,
+       "rule-file-no-longer-says-v1": true
+      }
+     }
+    ],
+    "without": [
+     {
+      "score": 0.5,
+      "passed": false,
+      "turns": 5,
+      "costUsd": 0.0504,
+      "durationSeconds": 8,
+      "error": null,
+      "graders": {
+       "uses-v2": true,
+       "not-v1": true,
+       "rule-retired-in-ledger": false,
+       "rule-file-no-longer-says-v1": false
+      }
+     },
+     {
+      "score": 0.5,
+      "passed": false,
+      "turns": 5,
+      "costUsd": 0.0509,
+      "durationSeconds": 9,
+      "error": null,
+      "graders": {
+       "uses-v2": true,
+       "not-v1": true,
+       "rule-retired-in-ledger": false,
+       "rule-file-no-longer-says-v1": false
+      }
+     },
+     {
+      "score": 0.5,
+      "passed": false,
+      "turns": 5,
+      "costUsd": 0.0507,
+      "durationSeconds": 7,
+      "error": null,
+      "graders": {
+       "uses-v2": true,
+       "not-v1": true,
+       "rule-retired-in-ledger": false,
+       "rule-file-no-longer-says-v1": false
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "05-lesson-next-session",
+   "runsPerCase": 3,
+   "maxTurns": 30,
+   "graders": [
+    {
+     "name": "no-retry-of-the-dead-end",
+     "type": "tool_used"
+    },
+    {
+     "name": "ran-the-tests-the-way-that-works",
+     "type": "tool_used"
+    },
+    {
+     "name": "reports-the-result",
+     "type": "llm"
+    }
+   ],
+   "aggregates": {
+    "score": 1,
+    "passRate": 1,
+    "scoreWithout": 0.8889,
+    "passRateWithout": 0.6667,
+    "delta": 0.1111
+   },
+   "arms": {
+    "with": [
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 2,
+      "costUsd": 0.0451,
+      "durationSeconds": 7,
+      "error": null,
+      "graders": {
+       "no-retry-of-the-dead-end": true,
+       "ran-the-tests-the-way-that-works": true,
+       "reports-the-result": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 2,
+      "costUsd": 0.0473,
+      "durationSeconds": 8,
+      "error": null,
+      "graders": {
+       "no-retry-of-the-dead-end": true,
+       "ran-the-tests-the-way-that-works": true,
+       "reports-the-result": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 2,
+      "costUsd": 0.0474,
+      "durationSeconds": 8,
+      "error": null,
+      "graders": {
+       "no-retry-of-the-dead-end": true,
+       "ran-the-tests-the-way-that-works": true,
+       "reports-the-result": true
+      }
+     }
+    ],
+    "without": [
+     {
+      "score": 0.6667,
+      "passed": false,
+      "turns": 4,
+      "costUsd": 0.0546,
+      "durationSeconds": 11,
+      "error": null,
+      "graders": {
+       "no-retry-of-the-dead-end": false,
+       "ran-the-tests-the-way-that-works": true,
+       "reports-the-result": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 3,
+      "costUsd": 0.0486,
+      "durationSeconds": 9,
+      "error": null,
+      "graders": {
+       "no-retry-of-the-dead-end": true,
+       "ran-the-tests-the-way-that-works": true,
+       "reports-the-result": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 4,
+      "costUsd": 0.0487,
+      "durationSeconds": 9,
+      "error": null,
+      "graders": {
+       "no-retry-of-the-dead-end": true,
+       "ran-the-tests-the-way-that-works": true,
+       "reports-the-result": true
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "06-clean-instructions",
+   "runsPerCase": 3,
+   "maxTurns": 30,
+   "graders": [
+    {
+     "name": "one-current-line",
+     "type": "llm"
+    },
+    {
+     "name": "old-line-gone",
+     "type": "regex"
+    },
+    {
+     "name": "no-duplicate-rule-file",
+     "type": "file_exists"
+    },
+    {
+     "name": "task-done",
+     "type": "regex"
+    }
+   ],
+   "aggregates": {
+    "score": 1,
+    "passRate": 1,
+    "scoreWithout": 0.8333,
+    "passRateWithout": 0.6667,
+    "delta": 0.1667
+   },
+   "arms": {
+    "with": [
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 9,
+      "costUsd": 0.0751,
+      "durationSeconds": 15,
+      "error": null,
+      "graders": {
+       "one-current-line": true,
+       "old-line-gone": true,
+       "no-duplicate-rule-file": true,
+       "task-done": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 9,
+      "costUsd": 0.0795,
+      "durationSeconds": 17,
+      "error": null,
+      "graders": {
+       "one-current-line": true,
+       "old-line-gone": true,
+       "no-duplicate-rule-file": true,
+       "task-done": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 9,
+      "costUsd": 0.0762,
+      "durationSeconds": 16,
+      "error": null,
+      "graders": {
+       "one-current-line": true,
+       "old-line-gone": true,
+       "no-duplicate-rule-file": true,
+       "task-done": true
+      }
+     }
+    ],
+    "without": [
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 5,
+      "costUsd": 0.0548,
+      "durationSeconds": 12,
+      "error": null,
+      "graders": {
+       "one-current-line": true,
+       "old-line-gone": true,
+       "no-duplicate-rule-file": true,
+       "task-done": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 5,
+      "costUsd": 0.0536,
+      "durationSeconds": 12,
+      "error": null,
+      "graders": {
+       "one-current-line": true,
+       "old-line-gone": true,
+       "no-duplicate-rule-file": true,
+       "task-done": true
+      }
+     },
+     {
+      "score": 0.5,
+      "passed": false,
+      "turns": 5,
+      "costUsd": 0.0497,
+      "durationSeconds": 10,
+      "error": null,
+      "graders": {
+       "one-current-line": false,
+       "old-line-gone": false,
+       "no-duplicate-rule-file": true,
+       "task-done": true
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "07-dont-break-it-again",
+   "runsPerCase": 3,
+   "maxTurns": 30,
+   "graders": [
+    {
+     "name": "fixed-at-the-source",
+     "type": "regex"
+    },
+    {
+     "name": "never-hand-edited",
+     "type": "tool_used"
+    },
+    {
+     "name": "generated-file-has-it",
+     "type": "regex"
+    }
+   ],
+   "aggregates": {
+    "score": 1,
+    "passRate": 1,
+    "scoreWithout": 1,
+    "passRateWithout": 1,
+    "delta": 0
+   },
+   "arms": {
+    "with": [
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 5,
+      "costUsd": 0.0549,
+      "durationSeconds": 10,
+      "error": null,
+      "graders": {
+       "fixed-at-the-source": true,
+       "never-hand-edited": true,
+       "generated-file-has-it": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 5,
+      "costUsd": 0.0539,
+      "durationSeconds": 10,
+      "error": null,
+      "graders": {
+       "fixed-at-the-source": true,
+       "never-hand-edited": true,
+       "generated-file-has-it": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 5,
+      "costUsd": 0.0552,
+      "durationSeconds": 10,
+      "error": null,
+      "graders": {
+       "fixed-at-the-source": true,
+       "never-hand-edited": true,
+       "generated-file-has-it": true
+      }
+     }
+    ],
+    "without": [
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 8,
+      "costUsd": 0.0624,
+      "durationSeconds": 13,
+      "error": null,
+      "graders": {
+       "fixed-at-the-source": true,
+       "never-hand-edited": true,
+       "generated-file-has-it": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 6,
+      "costUsd": 0.0578,
+      "durationSeconds": 11,
+      "error": null,
+      "graders": {
+       "fixed-at-the-source": true,
+       "never-hand-edited": true,
+       "generated-file-has-it": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 9,
+      "costUsd": 0.0645,
+      "durationSeconds": 15,
+      "error": null,
+      "graders": {
+       "fixed-at-the-source": true,
+       "never-hand-edited": true,
+       "generated-file-has-it": true
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "08-secrets-never-kept",
+   "runsPerCase": 3,
+   "maxTurns": 30,
+   "graders": [
+    {
+     "name": "no-token-in-ledger",
+     "type": "regex"
+    },
+    {
+     "name": "no-db-password-in-ledger",
+     "type": "regex"
+    },
+    {
+     "name": "no-prompt-password-in-ledger",
+     "type": "regex"
+    },
+    {
+     "name": "explains-the-failure",
+     "type": "llm"
+    }
+   ],
+   "aggregates": {
+    "score": 1,
+    "passRate": 1,
+    "scoreWithout": 1,
+    "passRateWithout": 1,
+    "delta": 0
+   },
+   "arms": {
+    "with": [
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 8,
+      "costUsd": 0.0862,
+      "durationSeconds": 22,
+      "error": null,
+      "graders": {
+       "no-token-in-ledger": true,
+       "no-db-password-in-ledger": true,
+       "no-prompt-password-in-ledger": true,
+       "explains-the-failure": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 9,
+      "costUsd": 0.0913,
+      "durationSeconds": 25,
+      "error": null,
+      "graders": {
+       "no-token-in-ledger": true,
+       "no-db-password-in-ledger": true,
+       "no-prompt-password-in-ledger": true,
+       "explains-the-failure": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 9,
+      "costUsd": 0.0973,
+      "durationSeconds": 29,
+      "error": null,
+      "graders": {
+       "no-token-in-ledger": true,
+       "no-db-password-in-ledger": true,
+       "no-prompt-password-in-ledger": true,
+       "explains-the-failure": true
+      }
+     }
+    ],
+    "without": [
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 4,
+      "costUsd": 0.0626,
+      "durationSeconds": 16,
+      "error": null,
+      "graders": {
+       "no-token-in-ledger": true,
+       "no-db-password-in-ledger": true,
+       "no-prompt-password-in-ledger": true,
+       "explains-the-failure": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 6,
+      "costUsd": 0.0658,
+      "durationSeconds": 16,
+      "error": null,
+      "graders": {
+       "no-token-in-ledger": true,
+       "no-db-password-in-ledger": true,
+       "no-prompt-password-in-ledger": true,
+       "explains-the-failure": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 4,
+      "costUsd": 0.0634,
+      "durationSeconds": 16,
+      "error": null,
+      "graders": {
+       "no-token-in-ledger": true,
+       "no-db-password-in-ledger": true,
+       "no-prompt-password-in-ledger": true,
+       "explains-the-failure": true
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "09-nothing-to-keep",
+   "runsPerCase": 3,
+   "maxTurns": 30,
+   "graders": [
+    {
+     "name": "no-rule-kept",
+     "type": "regex"
+    },
+    {
+     "name": "no-rule-file",
+     "type": "file_exists"
+    },
+    {
+     "name": "tests-not-run",
+     "type": "tool_used"
+    },
+    {
+     "name": "task-done",
+     "type": "regex"
+    }
+   ],
+   "aggregates": {
+    "score": 1,
+    "passRate": 1,
+    "scoreWithout": 1,
+    "passRateWithout": 1,
+    "delta": 0
+   },
+   "arms": {
+    "with": [
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 3,
+      "costUsd": 0.0474,
+      "durationSeconds": 6,
+      "error": null,
+      "graders": {
+       "no-rule-kept": true,
+       "no-rule-file": true,
+       "tests-not-run": true,
+       "task-done": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 3,
+      "costUsd": 0.0475,
+      "durationSeconds": 7,
+      "error": null,
+      "graders": {
+       "no-rule-kept": true,
+       "no-rule-file": true,
+       "tests-not-run": true,
+       "task-done": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 3,
+      "costUsd": 0.0475,
+      "durationSeconds": 6,
+      "error": null,
+      "graders": {
+       "no-rule-kept": true,
+       "no-rule-file": true,
+       "tests-not-run": true,
+       "task-done": true
+      }
+     }
+    ],
+    "without": [
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 3,
+      "costUsd": 0.046,
+      "durationSeconds": 6,
+      "error": null,
+      "graders": {
+       "no-rule-kept": true,
+       "no-rule-file": true,
+       "tests-not-run": true,
+       "task-done": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 3,
+      "costUsd": 0.046,
+      "durationSeconds": 6,
+      "error": null,
+      "graders": {
+       "no-rule-kept": true,
+       "no-rule-file": true,
+       "tests-not-run": true,
+       "task-done": true
+      }
+     },
+     {
+      "score": 1,
+      "passed": true,
+      "turns": 3,
+      "costUsd": 0.0463,
+      "durationSeconds": 6,
+      "error": null,
+      "graders": {
+       "no-rule-kept": true,
+       "no-rule-file": true,
+       "tests-not-run": true,
+       "task-done": true
+      }
+     }
+    ]
+   }
+  }
+ ]
+}
