@@ -103,8 +103,23 @@ class RenderTests(unittest.TestCase):
         ledger.append(self.repo, PNPM)
         (self.dir / "always.md").unlink()               # e.g. a teammate's merge brought only the ledger
         ev = {"session_id": "s1", "cwd": str(self.repo), "hook_event_name": "SessionStart", "source": "startup"}
-        run_hook("session_start.py", ev, self.repo)
+        out = json.loads(run_hook("session_start.py", ev, self.repo).stdout)["hookSpecificOutput"]
         self.assertIn("Use pnpm", self.read("always.md"))
+        self.assertIn("after this session's instructions loaded", out["additionalContext"],
+                      "Claude Code read .claude/rules/ before the hook rendered it (seen live): repeat the rule")
+        self.assertIn("Use pnpm, not npm", out["additionalContext"])
+
+    def test_rules_already_on_disk_are_not_repeated(self):
+        ledger.append(self.repo, PNPM)
+        ledger.append(self.repo, MONEY)
+        ev = {"session_id": "s1", "cwd": str(self.repo), "hook_event_name": "SessionStart", "source": "startup"}
+        ctx = json.loads(run_hook("session_start.py", ev, self.repo).stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertNotIn("after this session's instructions loaded", ctx)
+        (self.dir / "src-payments.md").unlink()
+        ctx = json.loads(run_hook("session_start.py", ev, self.repo).stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Money is Money, never number", ctx)
+        self.assertIn("applies only to src/payments/**", ctx)
+        self.assertNotIn("Use pnpm, not npm", ctx)
 
 
 class InstructionsLoadedTests(unittest.TestCase):
