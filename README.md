@@ -150,10 +150,11 @@ Scores without twice (with twice, every case scored 1.00 in every run below):
 | 09 "just for today" keeps nothing (guard) | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 | **mean gain with twice** | **+0.32** | **+0.24** | **+0.26** | **+0.36** | **+0.23** |
 
-- **"low"** is `CLAUDE_CODE_EFFORT_LEVEL=low`, the effort the final round uses (7 Dec, on the current code). The last two columns are earlier runs at each model's default effort (haiku 6 Dec, Sonnet 7 Dec). Every run: 3 per case and arm, Claude Code 2.1.332, judged by Sonnet.
+- **"low"** is `CLAUDE_CODE_EFFORT_LEVEL=low`, the effort the final round uses (7 Dec). The last two columns are earlier runs at each model's default effort (haiku 6 Dec, Sonnet 7 Dec). Every run: 3 per case and arm, Claude Code 2.1.332, judged by Sonnet.
 - **02:** Sonnet without twice passed by finding the seeded ledger with grep. That file exists only because twice wrote it, so that gain is a lower bound.
 - **05, 06, 07:** stronger models without twice sometimes get there alone: they retry the working command, fix the line, or work out the code generator. With twice, the result doesn't depend on that, and 07 is blocked outright.
 - **08 at 0.92:** one run without twice missed the "explain the failure" task grader. No secret was kept, with or without twice.
+- **The final code** (7 Dec, after the fix found by the fresh install test: a break counts only once the call has run): haiku at low effort, mean gain **+0.35**, $0.37. With twice, 26 of 27 runs scored 1.00. The miss was in case 01: Claude scoped the rule by keywords (money, cents, tax, invoice) instead of a path or the whole project, and the judge voted 1 pass to 2 fail on "says where it applies". The rule, its reason and the user's words were all kept.
 - **Secrets, also outside the graders:** case 08 was re-run at low effort with its run folders kept. A scan of everything twice wrote, `.git/twice/` included, found none of the planted secrets.
 
 **Proof of work:** every run is in [`solution/evals/results/`](solution/evals/results/README.md), each with its model, effort, Claude Code version, cost, and every grader's verdict for every run. That includes the pilots, a run that scored 0.96 before a fix, and a low-effort Sonnet run cut short by the account's usage limit, which was then re-run.
