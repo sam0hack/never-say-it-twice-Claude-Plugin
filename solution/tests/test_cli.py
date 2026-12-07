@@ -12,6 +12,7 @@ PLUGIN = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN))
 
 from lib import cli, ledger, paths, redact, session  # noqa: E402
+from tests.test_step1 import run_hook  # noqa: E402
 from tests.util import Fake, git, make_repo, rm  # noqa: E402
 
 COMMIT = {
@@ -64,6 +65,15 @@ class AddTests(unittest.TestCase):
         self.assertEqual(rec["breaks"]["branch"], "main")
         self.assertTrue(rec["when"].endswith("Z"))
 
+    def test_json_as_one_argument(self):
+        rec = dict(COMMIT, what="Don't commit straight to main; open a PR")
+        code, out, err = run(self.repo, ["add", json.dumps(rec)])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(ledger.read_all(self.repo)[0]["what"], rec["what"])
+        code, _, err = run(self.repo, ["add", "{not json"])
+        self.assertEqual(code, 2)
+        self.assertIn("the argument is not valid JSON", err)
+
     def test_who_falls_back_to_you(self):
         git(self.repo, "config", "--unset", "user.name")
         isolated = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
@@ -107,6 +117,16 @@ class AddTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("tag v1.2.0 exists", err)
         self.assertEqual(run(self.repo, ["add"], dict(COMMIT, until="tag:v2.0.0"))[0], 0)
+
+    def test_a_rule_ending_within_a_day_is_not_kept(self):
+        """Seen in an eval run: "just for today, don't run the tests" kept as a rule until today."""
+        import datetime
+        today = datetime.date.today().isoformat()
+        code, _, err = run(self.repo, ["add"], dict(COMMIT, until="date:" + today))
+        self.assertEqual(code, 2)
+        self.assertIn("twice skip", err)
+        later = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
+        self.assertEqual(run(self.repo, ["add"], dict(COMMIT, until="date:" + later))[0], 0)
 
     def test_merge_until_records_meta_and_warns_on_unknown_branch(self):
         git(self.repo, "checkout", "-q", "-b", "redesign")
@@ -209,3 +229,46 @@ class OtherCommandTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SandboxedShellTests(unittest.TestCase):
+    """Seen in `claude plugin eval` runs: the Bash tool can't write the project's .claude/
+    and can't run git. Hooks run outside that sandbox."""
+
+    def setUp(self):
+        self.repo = make_repo()
+        git(self.repo, "config", "user.name", "Sam Example")
+        (self.repo / ".claude").mkdir(exist_ok=True)
+        os.chmod(str(self.repo / ".claude"), 0o555)
+
+    def tearDown(self):
+        os.chmod(str(self.repo / ".claude"), 0o755)
+        rm(self.repo)
+
+    def test_record_is_queued_counted_then_moved_by_a_hook(self):
+        code, out, err = run(self.repo, ["add"], COMMIT)
+        self.assertEqual(code, 0, err)
+        self.assertIn("queued in .twice/inbox/", out)
+        self.assertFalse(paths.ledger_path(self.repo).exists())
+        (rec,) = ledger.read_all(self.repo)                        # already counted
+        code, out, _ = run(self.repo, ["add"], COMMIT)
+        self.assertEqual(code, 3, "a queued rule still dedupes")
+        os.chmod(str(self.repo / ".claude"), 0o755)                 # the hook isn't sandboxed
+        ev = {"session_id": "s1", "cwd": str(self.repo), "hook_event_name": "PostToolUseFailure",
+              "tool_name": "Bash", "tool_input": {"command": "twice add '{}'"}, "error": "Exit code 1\n"}
+        self.assertEqual(run_hook("post_tool_failure.py", ev, self.repo).returncode, 0)
+        self.assertEqual([r["id"] for r in ledger.read_all(self.repo)], [rec["id"]])
+        self.assertTrue(paths.ledger_path(self.repo).is_file())
+        self.assertEqual(list((paths.state_dir(self.repo) / "inbox").glob("*.jsonl")), [])
+        self.assertEqual(ledger.drain_inbox(self.repo), 0, "idempotent")
+
+    def test_root_and_who_without_a_git_binary(self):
+        sub = self.repo / "src"
+        sub.mkdir()
+        real = paths.git
+        paths.git = lambda *a, **k: None
+        try:
+            self.assertEqual(paths.find_root(str(sub)), self.repo.resolve())
+            self.assertEqual(paths.user_name(self.repo), "Sam Example")
+        finally:
+            paths.git = real
