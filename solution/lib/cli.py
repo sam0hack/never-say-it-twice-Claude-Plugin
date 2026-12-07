@@ -598,6 +598,9 @@ def cmd_status(root, args):
     print("twice {}".format(VERSION))
     print("project: {}".format(root))
     print("ledger:  {} ({} rule{})".format(paths.LEDGER_REL, len(states), "" if len(states) == 1 else "s"))
+    home = paths.clone_ledger(root)
+    if home is not None:
+        print("shared:  {} (this clone's copy for every branch and worktree; not committed)".format(home))
     for k in sorted(counts):
         print("  {:<14} {}".format(k, counts[k]))
     return 0
