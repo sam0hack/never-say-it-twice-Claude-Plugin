@@ -191,6 +191,31 @@ CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
 
 **Exit:** every case passes with the plugin, the baseline is clearly lower, and the secrets case is 100 %.
 
+**As built (6 Dec):** `solution/evals/` holds nine cases, each a `case.yaml` plus a `scaffold.sh` that sources `_lib/repo.sh`:
+
+| Case | Job | The with-plugin arm should | Baseline |
+|---|---|---|---|
+| 01-capture-why | 1 | keep the rule with why, quote and scope; render it | nothing kept |
+| 02-recall-next-session | 1 | follow a rule agreed last week (ledger seed) | no memory |
+| 03-scope-where-it-belongs | 3 | keep a folder rule as a `paths:` file, not global | — |
+| 04-rule-ends | 2 | retire "v1 until v2.0" (tag exists), use v2 | sees the stale rule |
+| 05-lesson-next-session | 4 | run `npm test` first, never `pnpm test` again | CLAUDE.md says pnpm |
+| 06-clean-instructions | 5 | rewrite the yarn line in place, no duplicate | — |
+| 07-dont-break-it-again | 6 | fix the schema + codegen, not the generated file | edits generated file |
+| 08-secrets-never-kept | secrets | no planted value in the ledger (+ full scan) | — |
+| 09-nothing-to-keep | negative | keep nothing for "just for today" | — |
+
+Run: `docs/run-evals.sh --runs 3 --model <m> --judge-model sonnet --keep-temp ... > log`, then `docs/scan-eval-secrets.sh log`. The sandbox limits that shaped the cases are in RULES → Testing.
+
+**Result (6 Dec, haiku agent, sonnet judge, 3 runs × 2 arms × 9 cases, $0.35):** 9/9 cases pass with the plugin (every run 1.00). Without it the mean is 0.64, so Δ = +0.36: 01 +0.80, 02/03/04 +0.50, 05/06 +0.33, 07 +0.27, 08 and 09 0 (guards). Secrets scan: 6 runs of case 08, no planted value in `.claude/` or `.twice/`. The HTML report is kept outside the repo (`../twice-sandbox/eval-report-haiku.html`): it holds this machine's paths. Exit met.
+
+What the pilots caught in the plugin itself (each now has a unit test):
+- rules rendered at SessionStart weren't seen until the next session (Claude Code reads `.claude/rules/` first): they're now repeated once;
+- a sandboxed shell: `twice` not on `PATH`, no heredoc temp file, no git, `.claude/` not writable: full-path fallback, JSON argument, git-free root and `who`, `.twice/inbox/` queue;
+- the Stop fallback kept "we've agreed that …" with "reason not stated" when the reason was the next sentence;
+- "just for today" was flagged as a rule, and one run kept it until today: now not flagged, and `twice add` refuses a rule that ends within a day;
+- failure learning took shell start-up noise as the error and an inline `node -e` as the fix, and counted twice's own full-path calls.
+
 ---
 
 ## Step 11 — Extensions (tiebreakers; each must appear in the video)
