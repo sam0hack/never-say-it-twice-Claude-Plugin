@@ -84,8 +84,8 @@ Seven hooks and one command. Each hook takes about a tenth of a second on a smal
 
 - **SessionStart:** ends rules whose condition came true, marks rules whose files are gone as stale, rewrites `.claude/rules/twice/`, and flags stale lines in your instruction files.
 - **UserPromptSubmit:** spots an agreement or a correction and asks Claude to record it. It also brings up rules for the task at hand.
-- **PreToolUse:** blocks a call that breaks a confirmed rule. A first break goes through, but confirms the rule, and Claude tells you.
-- **PostToolUse, PostToolUseFailure:** pair a failed command with the one that worked, and notice git tags and merges that end a rule.
+- **PreToolUse:** blocks a call that breaks a confirmed rule. A first break goes through. It follows the branch through the command, so `git checkout -b fix && git commit` on main isn't a break.
+- **PostToolUse, PostToolUseFailure:** once a first break has really run, it confirms the rule and Claude tells you; a call that was refused or failed broke nothing. They also pair a failed command with the one that worked, and notice git tags and merges that end a rule.
 - **InstructionsLoaded:** sees which rule files Claude Code loaded, so a rule isn't repeated.
 - **Stop:** the backstop for an agreement Claude didn't record.
 
