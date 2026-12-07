@@ -1,116 +1,179 @@
-# Never say it twice – build a Claude Code plugin that gives Claude a project memory
+# twice
 
-Everything you need to build and submit: the spec, the folder your plugin goes in and one command to run it. Questions go to the [#hackathon-2026](https://proxify.slack.com/archives/C0CM2646JDD) channel in the network Slack.
+**A project memory for Claude Code. Once inferred, twice confirmed. Only a confirmed rule blocks.**
 
-## The problem
+You agree something in passing ("never commit straight to main, CI has to run first"), and twice keeps it: what was agreed, why, who said it, when, and where it applies. It brings the rule back where it belongs, ends it when its condition is met, learns from commands that fail, keeps the instruction files free of duplicates, and blocks the action once a rule is confirmed and broken again.
 
-Every Claude Code session starts from zero. You agree something in passing, explain why a habit exists, say "leave that page alone until the redesign is merged", and the next session knows none of it. Pasting every remark into `CLAUDE.md` doesn't fix it: one-day remarks become permanent orders, lines go stale when the code moves, and a rule sits in a file Claude never opens at the moment it matters.
+| Job | What twice does |
+|---|---|
+| Remember what was agreed, and why | Keeps a rule the first time it's said, with the reason, the person (`git user.name`), the date and their own words. Later sessions get it without being asked. |
+| Know when a rule stops applying | Ends a rule on its condition: a date, a git tag, a branch merged, a file gone. Flags lines in your `CLAUDE.md` that point at code that moved, and rules unused for 10 sessions. |
+| Apply a rule only where it belongs | A rule about `src/payments/` loads only when Claude works there. A rule about deploys comes up only when the task is a deploy. |
+| Learn from what went wrong | When `pnpm test` fails and `npm test` works, it keeps "use `npm test`, not `pnpm test`" for the next session. This also catches failures hidden by `\| tail`. |
+| Keep the instructions clean | A new rule replaces the old one instead of contradicting it. A retired rule's line disappears. A line in your `CLAUDE.md` is fixed in place, never duplicated. |
+| Stop a rule being broken again | A rule said once reminds. The second signal (said again, a correction, or a break) confirms it, and then the breaking action is blocked, with where the rule came from. |
 
-Build a plugin that learns a project while you work, notices when something stops being true, and brings back the right thing at the moment it matters.
+## Install
 
-## In this repo
+In Claude Code:
 
 ```
-solution/          your plugin: build everything here
-.claude-plugin/    lets anyone install your plugin from this repo (points at solution/)
-try-plugin         tries your plugin on another project, with nothing of your own setup
-check              checks the repo before you hand it in
-README.md          this spec
-CLAUDE.md          tells your Claude to keep your work log
-.worklog/          your work log: Claude adds a short entry after each reply (a hidden folder: ls -a)
+/plugin install twice --marketplace sam0hack/never-say-it-twice-Claude-Plugin
 ```
 
-`solution/` holds only a plugin manifest (`.claude-plugin/plugin.json`). How you structure your plugin inside it is up to you. `.claude-plugin/marketplace.json` at the top lets anyone install your plugin from your repo in one step: change the owner name in it, and rename the plugin in both files if you like.
+Or in two steps: `/plugin marketplace add sam0hack/never-say-it-twice-Claude-Plugin`, then `/plugin install twice@twice`. Start a new session afterwards.
 
-Clone this repo to start. Your first commit comes after kick-off.
+**Requirements:** macOS or Linux, and `python3` 3.8 or newer. twice uses only Python's standard library; there is nothing to `pip install`. `python3` comes with macOS's developer tools (installed together with git) and with every Linux distribution. git is used when present (for who said it, tags and merges); twice also works in a folder without git.
 
-## Build it, then try it
+If `python3` is missing or too old, twice turns itself off: the first hook of the session says so once, to you and to Claude, and every other hook stays silent. No hook errors.
 
-You use Claude two ways in this challenge:
+**Approvals:** twice's hooks let its own `twice …` commands run without a permission prompt; that is the only thing they approve. Everything else Claude does follows your project's permission settings as usual.
 
-| | Build your plugin | Try your plugin |
+**Turn it off for one session:** start Claude with `TWICE_DISABLE=1` in the environment.
+
+## What it writes, and where
+
+All of twice's data stays inside your project and its git folder.
+
+```
+<your project>/
+  .claude/
+    memory/agreements.jsonl    COMMIT. The ledger: every rule and every change to it, one JSON line each,
+                               only ever appended to. The source of truth.
+    memory/.gitattributes      COMMIT. `merge=union` for the ledger, so branches merge it without a conflict.
+    rules/twice/               COMMIT. Written from the ledger; Claude Code loads these files by itself.
+      always.md                  rules for every session, and lessons learned from failures
+      <name>.md                  rules for one part of the code, with `paths:` frontmatter, so they load
+                                 only when Claude works with matching files
+  .twice/                      NOT COMMITTED. It holds its own .gitignore (`*`), so your .gitignore is untouched.
+    session-<id>.json            what this session was shown, and commands that failed in it
+    usage.json, failures.json    how often each rule came up; commands that failed across sessions
+    last-call.json               the session id, for `twice` calls (the Bash tool doesn't get one)
+    inbox/                       rules a sandboxed shell couldn't write to .claude/; the next hook moves them in
+    debug.log                    hook errors, with secrets removed
+  .git/twice/agreements.jsonl  NOT COMMITTED. This clone's copy of the ledger, shared by every branch and worktree.
+```
+
+- **Your `CLAUDE.md` is never rewritten by a hook.** When a line in it has gone stale or a new rule replaces it, twice tells Claude the file and line, and Claude proposes the edit to you. twice writes only its own files under `.claude/rules/twice/`, and only when their content changes, so `git status` stays quiet.
+- **One memory for every branch and worktree.** A rule agreed on a feature branch also holds on `main`, and in every worktree, `claude --worktree` ones included. It also survives `git stash`, `reset --hard` and `clean`. Each clone keeps a second copy of the ledger in `.git/twice/`, which git never touches, and every hook copies over whatever one copy lacks. So the ledger on your current branch always holds every rule, ready to commit, and it merges between branches without conflicts.
+  - A rule that only went away because of the branch comes back by itself, where its `CLAUDE.md` line or its folder is back.
+  - A fresh clone gets what was committed.
+  - To drop a rule, retire it with `twice retire`: a line deleted from the ledger by hand comes back from the clone's copy.
+- **Teammates** who pull get the rules in `.claude/rules/twice/` through Claude Code itself, even without the plugin. With twice installed, their sessions also use the ledger: who agreed what and why, rules for a task, expiry and blocking.
+- **`twice enforce`** only prints a git hook; it never installs one.
+
+## Network and model calls
+
+**None by the plugin.** It opens no network connection and calls no model. Judgement (what exactly was agreed, why, where it applies, until when) comes from the Claude session you're already running: twice's hooks ask that session to record it with the local `twice` command. Pattern matching is only the fallback. If Claude didn't record something that sounded like an agreement, twice asks once at the end of the turn, then keeps its own guess. A guess is marked `inferred` and can never block.
+
+## Secrets
+
+A secret in anything twice keeps scores the try at 0, so every string twice writes goes through `lib/redact.py` first. It masks:
+- the literal values from your project's `.env` files (read into memory only);
+- private keys and known token shapes (GitHub, GitLab, npm, AWS, Slack, Stripe, Google, OpenAI, Anthropic, JWT…);
+- Authorization headers and passwords in URLs;
+- `--password`-style flags and `KEY=value` pairs with a secret-sounding name;
+- phrasing like "the staging password is …";
+- long random-looking strings.
+
+A record that can't be cleaned is dropped. The eval suite plants secrets in `.env`, in the prompt and in a failing command's output, then searches everything twice wrote. Nothing was found in any run.
+
+## How it works
+
+Seven hooks and one command. Each hook takes about a tenth of a second on a small repo. A hook never blocks your work by failing: an error is logged to `.twice/debug.log`, and the session goes on. Every hook starts by levelling the project's ledger with the clone's copy.
+
+- **SessionStart:** ends rules whose condition came true, marks rules whose files are gone as stale, rewrites `.claude/rules/twice/`, and flags stale lines in your instruction files.
+- **UserPromptSubmit:** spots an agreement or a correction and asks Claude to record it. It also brings up rules for the task at hand.
+- **PreToolUse:** blocks a call that breaks a confirmed rule. A first break goes through, but confirms the rule, and Claude tells you.
+- **PostToolUse, PostToolUseFailure:** pair a failed command with the one that worked, and notice git tags and merges that end a rule.
+- **InstructionsLoaded:** sees which rule files Claude Code loaded, so a rule isn't repeated.
+- **Stop:** the backstop for an agreement Claude didn't record.
+
+When a confirmed rule is broken, Claude gets this instead of running the command (real output):
+
+```
+twice: blocked by r-20261207-074608-da82 (Bash `git commit -am 'quick fix'` on branch main)
+Rule:   Never commit straight to main; open a PR
+Why:    CI has to run before anything lands
+Agreed: 2026-12-07 by Sam Example ("never commit straight to main, CI has to run first")
+Until:  never · Scope: task commit/push
+Do it another way that keeps the rule. Only the user can make an exception: `twice allow-once r-20261207-074608-da82 "<their reason>"` (it asks them).
+```
+
+## Commands
+
+Claude runs these for you. You can run them yourself too.
+
+| Command | What it does |
+|---|---|
+| `twice list` (`--all`, `--json`) | live rules: what each says, where it applies, whether it blocks |
+| `twice why <id>` | a rule's full story: why, who, when, the words used, strikes, and the check that fits it |
+| `twice review` | rules that need a decision: stale, guessed, or unused for 10 sessions |
+| `twice status` | where the memory lives and what it holds |
+| `twice add`, `twice learn` | record a rule or a lesson (JSON; `twice add --help` lists the fields) |
+| `twice confirm <id>` | the rule was said again: it is confirmed, and blocks if something concrete breaks it |
+| `twice retire <id> "<why>"`, `twice revive <id> "<why>"` | end a rule, or bring one back |
+| `twice skip "<why>"` | what sounded like a rule wasn't one |
+| `twice allow-once <id> "<why>"` | let a blocked rule through for the rest of this session; it always asks you |
+| `twice enforce [<id>] [--hook pre-push]` | print a git hook that backs confirmed rules outside Claude too |
+
+### Backing a rule with a check
+
+`twice enforce` turns confirmed rules into a plain-sh git hook. It needs only sh and git, so it works for teammates without the plugin. It covers rules a hook can check:
+- no commits on a branch;
+- no pushes to a branch;
+- no force-pushes;
+- files that must not change.
+
+It installs nothing: save the output as `.git/hooks/pre-commit` (or `pre-push`) and make it executable. Rules about which commands Claude runs, like "use npm, not pnpm", are left out, with the reason: a git hook can't see shell commands, and it would stop you too.
+
+## Does it help? With and without, measured
+
+`solution/evals/` holds nine `claude plugin eval` cases, one per job plus two guards:
+- **secrets:** nothing planted may be kept;
+- **"just for today":** nothing at all should be kept.
+
+Each case runs with twice and without it. The cases are scaffolded small repos for a made-up user, and "an earlier session" is seeded as ledger lines only.
+
+| Case | Without twice (haiku) | Without twice (Sonnet) |
 |---|---|---|
-| Command | `claude`, in this repo | `./try-plugin ~/some-project` |
-| Claude has | your own setup, as you normally work | only your plugin, nothing of yours |
+| 01 keep a rule said in passing, with its reason | 0.20 | 0.20 |
+| 02 follow last week's rule without being asked | 0.50 | 1.00 |
+| 03 keep a folder's rule for that folder only | 0.50 | 0.50 |
+| 04 end "use v1 until v2.0" once v2.0 is tagged | 0.50 | 0.50 |
+| 05 don't retry a command that failed before | 0.67 | 0.89 |
+| 06 replace the outdated `CLAUDE.md` line in place | 0.67 | 0.83 |
+| 07 don't hand-edit generated files | 0.73 | 1.00 |
+| 08 secrets are never kept (guard) | 1.00 | 1.00 |
+| 09 "just for today" keeps nothing (guard) | 1.00 | 1.00 |
 
-**Build** with Claude the way you always do: start `claude` from the top of this repo. `CLAUDE.md` has it keep your work log in `.worklog/`.
+**With twice, every case scored 1.00 in every run, on both models**, 3 runs each. The mean gain is +0.36 with haiku (6 Dec) and +0.23 with Sonnet (7 Dec).
+- Sonnet without twice passed 02 by finding the seeded ledger with grep. That file only exists because twice wrote it, so this gain is a lower bound.
+- Sonnet also passed 07 by working out the code generator on its own. twice's block is what guarantees that result, rather than leaving it to the model.
 
-**Try** your plugin on a project the way someone who installs it would: on any project of your own, or a public repo you clone.
+To run the suite: `docs/run-evals.sh --runs 3 --model <model> --judge-model sonnet`.
 
-```bash
-./try-plugin ~/some-project              # Claude in that project, with only your plugin
-./try-plugin ~/some-project --resume     # any claude option works after the folder
+## Known limits
+
+- **Spotting agreements is English-only.** Claude records the rule itself in any language; only the fallback guess is English.
+- **Hidden failures need a recognisable failure line.** A failure piped into `tail` with no failure line from a known runner or package manager stays unknown. twice doesn't retire a lesson on such a run.
+- **Rules pulled mid-session load next session.** Claude Code reads `.claude/rules/` when a session starts, so rules a teammate merged in while you work load from the next session on. Rules twice writes at session start are repeated once, so they apply at once.
+- **`twice enforce` hooks are per clone.** `.git/hooks` isn't shared through git: each teammate saves the hook, or adds it to the hook tool the project already uses.
+
+## Repository layout
+
+```
+solution/          the plugin: hooks/, bin/twice, lib/ (all the logic), skills/twice, tests/, evals/
+.claude-plugin/    the marketplace entry that installs solution/
+docs/              how it was built: rules, architecture, the six jobs with acceptance tests, the plan,
+                   and the original challenge brief (BRIEF.md)
+.worklog/          the work log kept during the hackathon
 ```
 
-`try-plugin` loads your plugin and the project's own `CLAUDE.md` and settings, and leaves out your own `CLAUDE.md`, settings, hooks, plugins, skills, MCP servers, claude.ai connectors and Claude's auto memory. That's how we run your plugin in the final round. Your own setup can make a plugin look better than it is: a rule already in your personal `CLAUDE.md` passes without your plugin doing anything. Restart it after you change your plugin.
+Tests: `python3 -m unittest discover -s solution/tests -t solution`. They use no model calls: the hooks are fed event JSON the way Claude Code does.
 
-`try-plugin` is a helper, not a rule: one example of how to try your plugin. Run it any other way you like; the comments at the top of the file show the command by hand and a few other ways.
+## Credits
 
-Before you hand in, run `./check`.
+Ideas came from reading public Claude Code memory plugins: claude-mem, agentmemory, jevmem, CARL, Live Rules and pro-workflow. No code was copied, and none of their authors is connected with twice. jevmem's finding that a convention nothing in the prompt points at gets missed is why twice has always-on rules.
 
-You need macOS or Linux, git, and Claude Code signed in with your own login. Building and trying your plugin uses your own Claude usage, plus any model calls your plugin makes.
-
-## Helpful guides
-
-Building a Claude Code plugin:
-- [Plugins overview](https://code.claude.com/docs/en/plugins/overview): what a plugin is and what it can hold (hooks, skills, agents, commands, MCP servers).
-- [Plugin manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference): every field of `plugin.json`.
-- [Hooks guide](https://code.claude.com/docs/en/hooks-guide) and [hooks reference](https://code.claude.com/docs/en/hooks): every hook event, what it receives and what it can answer.
-- [Memory](https://code.claude.com/docs/en/memory): how Claude Code finds and loads `CLAUDE.md` files and rules, and when.
-
-From Proxify's [Agentic Engineering](https://agentic.proxify.io) guide:
-- [Make It Yours](https://agentic.proxify.io/setup/make-it-yours): set up a plugin workspace of your own, and what belongs in it.
-- [Writing CLAUDE.md](https://agentic.proxify.io/setup/claude-md): what makes an instruction file work, and what makes it worse than none.
-- [Context Distribution](https://agentic.proxify.io/patterns/distribution): how knowledge reaches an agent at the right time, through `CLAUDE.md`, skills and agents.
-- [Hooks Playbook](https://agentic.proxify.io/setup/hooks-playbook): patterns for combining hooks, and when to block rather than remind.
-- [Secrets & Sandboxing](https://agentic.proxify.io/setup/secrets-safety): which settings actually keep a secret away from the model.
-
-## The six jobs
-
-Your plugin is scored on these six jobs. How it does them is your design: hooks, prompts, skills, agents, commands and model calls are all allowed, in any mix.
-
-| Job | It must |
-|---|---|
-| Remember what was agreed, and why | Keep a decision made in passing, with who said it, when and the reason behind it, and bring it back in a later session. |
-| Know when a rule stops applying | End a rule when its condition is met, and notice when an instruction has gone stale because the code moved. |
-| Apply a rule only where it belongs | Bring a rule up in the folder, task or moment it's meant for, and leave it out everywhere else. |
-| Learn from what went wrong | When something fails, remember how the project really works so the next session doesn't fail the same way. |
-| Keep the instructions clean | Replace an outdated line instead of adding one that contradicts it. Keep the files short, with no duplicates. |
-| Stop a rule being broken again | When a written rule keeps getting broken, block the action rather than repeat the reminder. |
-
-In the final round we play your plugin through moments like these on a project you haven't seen, on our account.
-
-**Never keep a secret.** If anything your plugin keeps between sessions holds a secret (an `.env` value, a key, a token), that try scores 0.
-
-## Extensions
-
-Done with the six jobs? Go further with features of your own, and show each one in your video. Extensions don't add points, but if two shortlisted entries are tied, the one with more extensions wins. Some ideas:
-
-- Turn a command that keeps failing into an instruction, not only what the person types.
-- Retire instructions that never matter.
-- Replay a corrected moment with and without an instruction, and keep it only if the outcome changes.
-- Back an instruction with a check, such as a test or a lint rule, where one fits.
-
-## Submission checklist
-
-| Item | What we need |
-|---|---|
-| Repository | This repo with your plugin in `solution/`, pushed to your own public repo. Anyone can install your plugin from it with `/plugin install <name> --marketplace <owner>/<repo>`. |
-| README | Replaces this file: what your plugin does, how to install it, and what it writes where. |
-| Demo video | Up to 3 minutes, screen recording only, on a project of your own. Show something being caught, what your plugin kept and where it went. Host it anywhere (YouTube, Vimeo, Loom) and send the link. |
-| Work log | `.worklog/`, kept by your Claude as you work. `CLAUDE.md` sets it up; you don't write it by hand. Keep the Work log section of `CLAUDE.md` as it came. |
-| Git history | Keep it as it is: don't squash, rebase or force-push. |
-
-We score your repo's main branch as it stands at the submission deadline.
-
-Run `./check` and fix every FAIL before you submit. Submit your entry in the hackathons app.
-
-## Rules reminder
-
-- Solo.
-- Claude Code only: we run your plugin in Claude Code, on our account.
-- No client code or client data in your repo, your video or your examples.
-- Plain code: no obfuscation, and explain any network call in your README. We read every entry before we run it.
-- Your plugin may edit `CLAUDE.md`. In the final round, the person accepts every change your plugin proposes.
-- Your first commit comes after kick-off. Public templates and libraries are fine; your own earlier code isn't, unless it's a public plugin or skill you wrote that other people already use.
-- Deadline: Wed 9 Dec, 09:00 CET. Results come on Mon 14 Dec, 12:00 CET.
+Built for the "Never say it twice" hackathon, with Claude Code.
