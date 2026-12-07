@@ -82,7 +82,22 @@ def append(root, record, render=True):
             return None
     clean, _, _ = redact.scrub(rec, root)
     line = json.dumps(clean, ensure_ascii=False, separators=(",", ":")) + "\n"
-    path = paths.ledger_path(root)
+    try:
+        _write_line(paths.ledger_path(root), line)
+    except OSError:
+        # Claude Code's Bash sandbox doesn't let a command write under the project's .claude/
+        # (seen in sandboxed runs). Queue the line in .twice/inbox/: read_all() already counts it,
+        # and the next hook, which runs outside the sandbox, moves it into the ledger and renders.
+        _queue(root, line, clean["id"])
+        return dict(clean, _queued=True)
+    if render and kind in RENDER_KINDS:
+        from lib import render as _render  # late import: render reads the ledger
+        _render.render(root)
+    return clean
+
+
+def _write_line(path, line):
+    # type: (Path, str) -> None
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(str(path), "a", encoding="utf-8") as fh:
         if fcntl is not None:
@@ -93,15 +108,77 @@ def append(root, record, render=True):
         finally:
             if fcntl is not None:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-    if render and kind in RENDER_KINDS:
-        from lib import render as _render  # late import: render reads the ledger
+
+
+def _inbox(root):
+    # type: (Path) -> Path
+    return paths.state_dir(root) / "inbox"
+
+
+def _queue(root, line, rid):
+    # type: (Path, str, str) -> None
+    from lib import firstrun
+    firstrun.ensure_state_dir(root)
+    d = _inbox(root)
+    d.mkdir(exist_ok=True)
+    name = "{:020d}-{}".format(time.time_ns(), rid)
+    tmp = d / (name + ".tmp")
+    tmp.write_text(line, encoding="utf-8")
+    os.replace(str(tmp), str(d / (name + ".jsonl")))  # appears whole or not at all
+
+
+def _read_queue(root):
+    # type: (Path) -> List[Tuple[Path, Dict[str, Any]]]
+    d = _inbox(root)
+    out = []  # type: List[Tuple[Path, Dict[str, Any]]]
+    if not d.is_dir():
+        return out
+    for f in sorted(d.glob("*.jsonl")):
+        try:
+            rec = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and rec.get("kind") and rec.get("id"):
+            out.append((f, rec))
+    return out
+
+
+def drain_inbox(root):
+    # type: (Path) -> int
+    """Move queued lines into the ledger (hooks call this; they can write .claude/). Idempotent."""
+    queued = _read_queue(root)
+    if not queued:
+        return 0
+    have = {r.get("id") for r in _read_file(root)}
+    moved, shown = 0, False
+    for f, rec in queued:
+        if rec["id"] not in have:
+            _write_line(paths.ledger_path(root), json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
+            have.add(rec["id"])
+            moved += 1
+            shown = shown or rec.get("kind") in RENDER_KINDS
+        try:
+            f.unlink()
+        except OSError:
+            pass
+    if shown:
+        from lib import render as _render
         _render.render(root)
-    return clean
+    return moved
 
 
 def read_all(root):
     # type: (Path) -> List[Dict[str, Any]]
-    """Every well-formed record, in file order. Broken lines are skipped, not fatal."""
+    """Every well-formed record, in file order, then any still queued in .twice/inbox/.
+    Broken lines are skipped, not fatal."""
+    out = _read_file(root)
+    have = {r.get("id") for r in out}
+    out += [rec for _, rec in _read_queue(root) if rec["id"] not in have]
+    return out
+
+
+def _read_file(root):
+    # type: (Path) -> List[Dict[str, Any]]
     out = []  # type: List[Dict[str, Any]]
     try:
         with open(str(paths.ledger_path(root)), "r", encoding="utf-8", errors="replace") as fh:
