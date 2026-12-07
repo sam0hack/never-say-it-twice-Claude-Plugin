@@ -1,4 +1,7 @@
-"""PostToolUse (Bash): react to a command that just succeeded.
+"""PostToolUse (Bash, file tools): react to a call that just succeeded.
+
+- Job 6: a call that PreToolUse saw break a rule not yet confirmed has really
+  run: record the break, which confirms the rule, and tell Claude and the user.
 
 - Job 4: a command for the same task as an earlier failure worked, so a
   lesson is kept. A command whose lesson said it fails worked, so the lesson
@@ -15,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lib import failures, hookio, ledger, paths, render, sweep, written  # noqa: E402
+from lib import enforce, failures, hookio, ledger, paths, render, sweep, written  # noqa: E402
 from lib.breaks import FILE_TOOLS, command_segments  # noqa: E402
 from lib.scope import rel_path  # noqa: E402
 
@@ -47,7 +50,9 @@ def main(event):
     root = paths.find_root(event.get("cwd"))
     ledger.prepare(root)  # queued lines from a sandboxed `twice`; the clone's copy (other branches, worktrees)
     if tool in FILE_TOOLS:
-        return on_instruction_edit(root, event)
+        on_instruction_edit(root, event)
+        broke = enforce.settle(root, event, ran=True)
+        return hookio.answer("PostToolUse", context=broke["warn"], user_message=broke["notice"]) if broke else None
     if tool != "Bash":
         return None
     command = (event.get("tool_input") or {}).get("command") or ""
@@ -55,6 +60,10 @@ def main(event):
 
     # A pipe or a printed exit code can hide a failure from Claude Code: read the output again.
     state, error = failures.outcome(command, event.get("tool_response"))
+    broke = enforce.settle(root, event, ran=(state != "failed"))  # a failed `git commit` committed nothing
+    if broke:
+        contexts.append(broke["warn"])
+        notices.append(broke["notice"])
     if state == "failed":
         learned = failures.on_failure(root, event.get("session_id"), command, error)
     else:
