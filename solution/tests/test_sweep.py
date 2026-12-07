@@ -32,13 +32,13 @@ class SweepTests(unittest.TestCase):
 
     def test_tag_retires_once_and_removes_the_rendered_line(self):
         rid = ledger.append(self.repo, LEGACY)["id"]
-        self.assertEqual(sweep.run(self.repo), {"retired": [], "stale": []})
+        self.assertEqual(sweep.run(self.repo), {"retired": [], "stale": [], "revived": []})
         git(self.repo, "tag", "v2.0")
         report = sweep.run(self.repo)
         self.assertEqual([r["id"] for r in report["retired"]], [rid])
         self.assertEqual(report["retired"][0]["reason"], "tag v2.0 exists")
         self.assertFalse((paths.rules_dir(self.repo) / "src-legacy.md").exists())
-        self.assertEqual(sweep.run(self.repo), {"retired": [], "stale": []}, "idempotent")
+        self.assertEqual(sweep.run(self.repo), {"retired": [], "stale": [], "revived": []}, "idempotent")
         self.assertEqual([r["kind"] for r in ledger.read_all(self.repo)], ["rule", "retire"])
 
     def test_referent_gone_makes_the_rule_stale(self):
