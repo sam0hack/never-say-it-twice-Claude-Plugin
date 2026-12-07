@@ -209,6 +209,14 @@ Run: `docs/run-evals.sh --runs 3 --model <m> --judge-model sonnet --keep-temp ..
 
 **Result (6 Dec, haiku agent, sonnet judge, 3 runs × 2 arms × 9 cases, $0.35):** 9/9 cases pass with the plugin (every run 1.00). Without it the mean is 0.64, so Δ = +0.36: 01 +0.80, 02/03/04 +0.50, 05/06 +0.33, 07 +0.27, 08 and 09 0 (guards). Secrets scan: 6 runs of case 08, no planted value in `.claude/` or `.twice/`. The HTML report is kept outside the repo (`../twice-sandbox/eval-report-haiku.html`): it holds this machine's paths. Exit met.
 
+**Sonnet run (7 Dec, sonnet agent and judge, same 54 runs, $3.45, ~3 min):** 9/9 cases pass with the plugin (every run 1.00), and the secrets scan of the 6 case-08 runs is clean again. Without the plugin, Sonnet does better than haiku: mean 0.77, Δ = +0.23.
+- Δ per case: 01 +0.80, 03 and 04 +0.50, 06 +0.17, 05 +0.11.
+- 02, 07, 08 and 09 are 0.
+- Two baseline passes don't mean the same thing:
+  - **07 is a real tie.** Sonnet found `scripts/codegen.js` and fixed the schema on its own. twice's block is what guarantees it, but this case can't show that.
+  - **02 is a leak in the case.** The baseline grepped the repo for "due" and found the rule in the seeded `agreements.jsonl`. That file only exists because twice wrote it, and the scaffold can't tell which arm it's in. So 02's Δ, and the seeded parts of 04, 05 and 07, are a lower bound.
+  - Report: `../twice-sandbox/eval-report-sonnet.html`.
+
 What the pilots caught in the plugin itself (each now has a unit test):
 - rules rendered at SessionStart weren't seen until the next session (Claude Code reads `.claude/rules/` first): they're now repeated once;
 - a sandboxed shell: `twice` not on `PATH`, no heredoc temp file, no git, `.claude/` not writable: full-path fallback, JSON argument, git-free root and `who`, `.twice/inbox/` queue;
