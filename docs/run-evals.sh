@@ -6,6 +6,10 @@
 # a nested `claude` started from inside a session must drop the parent's variables).
 # The scaffolds are our own scripts, so --scaffold and --trust-plugin are passed.
 #
+# Effort: set CLAUDE_CODE_EFFORT_LEVEL (low, medium, high...) in the environment; it reaches every
+# run (a probe case printed it from inside a run, 7 Dec). Save results with --json <file>, then
+# docs/eval-summary.py turns that file into the committed summary in solution/evals/results/.
+#
 # TMPDIR: the runner puts each run in $TMPDIR/claude-eval-*, and its sandbox denies writes to
 # all of /tmp, which wins over the run's own allowance. Under /tmp, Claude's Bash can't write
 # the workspace and every command reports exit 1 (v2.1.332). So runs go outside /tmp.
