@@ -62,7 +62,9 @@ CORRECTION = [re.compile(p, _I) for p in (
 )]
 TEMPORARY = re.compile(
     r"\b(just\s+(this|for\s+now)\s*(once|time)?|only\s+this\s+(time|once)|for\s+this\s+(pr|task|commit|change|fix|"
-    r"ticket|issue|run|session|one)|this\s+time\s+only|for\s+the\s+moment|temporarily)\b", _I)
+    r"ticket|issue|run|session|one)|this\s+time\s+only|for\s+the\s+moment|temporarily|"
+    r"(just\s+)?for\s+today|today\s+only|until\s+tomorrow|for\s+(the\s+)?rest\s+of\s+(the\s+|to)?day|"
+    r"(just\s+)?for\s+tonight)\b", _I)
 
 _TASK_OF_PROMPT = [(t, re.compile(p, _I)) for t, p in (
     ("commit", r"\bcommit(s|ting|ted)?\b"),
@@ -83,8 +85,10 @@ _TASK_OF_COMMAND = [(t, re.compile(p)) for t, p in (
     ("push", r"^git\s+push\b"),
     ("release", r"^(git\s+tag\b|npm\s+version\b|cargo\s+release\b)"),
     ("migrate", r"\b(migrate|migration|alembic|db:migrate|prisma\s+migrate)\b"),
-    ("test", r"^(npm|pnpm|yarn|bun)\s+(run\s+)?test\b|^(pytest|go\s+test|cargo\s+test|jest|vitest|rspec|"
-             r"mix\s+test|phpunit|python3?\s+-m\s+(pytest|unittest)|make\s+test)\b"),
+    ("test", r"^(npm|pnpm|yarn|bun)\s+(run\s+)?test\b|^(pytest|go\s+test|cargo\s+test|jest|vitest|mocha|rspec|"
+             r"mix\s+test|phpunit|python3?\s+-m\s+(pytest|unittest)|make\s+test|node\s+--test|deno\s+test|"
+             r"npx\s+(jest|vitest|mocha)|dotnet\s+test|(\./)?gradlew?\s+test|mvn\s+test|tox|"
+             r"(uv|poetry|pipenv)\s+run\s+(pytest|python3?\s+-m\s+pytest))\b"),
     ("build", r"^(npm|pnpm|yarn|bun)\s+(run\s+)?build\b|^(go\s+build|cargo\s+build|make(\s+build)?$|tsc\b|"
               r"gradle\w*\s+build|mvn\s+package)"),
     ("install", r"^(npm\s+(i|install|ci|add)|pnpm\s+(i|install|add)|yarn(\s+(install|add))?$|"
@@ -225,14 +229,42 @@ def _guess_until(root, text):
     return {"until": "never"}
 
 
+# "We've agreed that X" / "we decided to X": the rule is X.
+_LEAD_IN = re.compile(r"^(?:ok(?:ay)?,?\s+|so,?\s+|quick context[^:]*:\s*)?(?:we|i)(?:'ve|\s+have)?\s+"
+                      r"(?:decided|agreed)(?:\s+(?:that|to|on))?\s+", _I)
+# A sentence that explains rather than asks: "Float rounding put wrong totals on invoices last quarter."
+_ASKS = re.compile(r"^(?:now|please|can|could|would|will|then|also|and|but|so|next|let'?s|add|make|fix|write|"
+                   r"create|run|update|change|implement|help)\b", _I)
+
+
+def _next_sentence_reason(prompt, clause):
+    # type: (str, str) -> Optional[str]
+    i = prompt.find(clause)
+    if i < 0:
+        return None
+    rest = prompt[i + len(clause):].lstrip(" .!;:")
+    m = _SENTENCE.match(rest)
+    nxt = m.group(0).strip() if m else ""
+    if 12 <= len(nxt) <= 200 and not _ASKS.match(nxt) and not nxt.endswith("?") and not any(
+            pt.search(nxt) for pt in STRONG):
+        return nxt.rstrip(".!")
+    return None
+
+
 def fallback_rule(root, prompt, who):
     # type: (Path, str, str) -> Dict[str, Any]
     """A regex-built record for a strong candidate Claude didn't record. Never blocks."""
     clause = _trigger_clause(prompt)
     reason = _REASON.search(clause) or _REASON.search(prompt)
-    why = reason.group(1).strip().rstrip(".") if reason else "not stated; kept from the user's wording"
+    if reason:
+        why = reason.group(1).strip().rstrip(".")
+    else:
+        why = _next_sentence_reason(prompt, clause) or "not stated; kept from the user's wording"
     sentence = re.split(r"\s*,?\s*\b(?:because|since|so\s+that)\b", clause, maxsplit=1, flags=_I)[0]
     sentence = sentence.strip(" ,")[:300] or clause[:300]
+    bare = _LEAD_IN.sub("", sentence).strip(" ,")
+    if bare != sentence and len(bare) >= 8:
+        sentence = bare[0].upper() + bare[1:]
     scope = {}  # type: Dict[str, List[str]]
     folders = []
     for p in paths_in_text(sentence):
