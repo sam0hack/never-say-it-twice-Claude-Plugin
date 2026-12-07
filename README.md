@@ -1,6 +1,8 @@
-# twice
+<h1 align="center">
+  <img src="assets/preview-logo-dark.png" alt="twice, a Claude Code plugin" width="720">
+</h1>
 
-**A project memory for Claude Code. Once inferred, twice confirmed. Only a confirmed rule blocks.**
+<p align="center"><b>A project memory for Claude Code. Once inferred, twice confirmed. Only a confirmed rule blocks.</b></p>
 
 You agree something in passing ("never commit straight to main, CI has to run first"), and twice keeps it: what was agreed, why, who said it, when, and where it applies. It brings the rule back where it belongs, ends it when its condition is met, learns from commands that fail, keeps the instruction files free of duplicates, and blocks the action once a rule is confirmed and broken again.
 
@@ -180,6 +182,7 @@ docs/              how it was built: rules, architecture, the six jobs with acce
 docs/demo/        the demo video: the script, the demo repo it runs in (setup.sh), and a headless
                    rehearsal of every prompt (rehearse.sh)
 .worklog/          the work log kept during the hackathon
+assets/            the banner at the top of this README
 ```
 
 Tests: `python3 -m unittest discover -s solution/tests -t solution`. They use no model calls: the hooks are fed event JSON the way Claude Code does.
