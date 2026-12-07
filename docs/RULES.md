@@ -82,7 +82,10 @@ A single leaked secret in anything the plugin keeps scores the try at 0. Prefer 
 ## Testing before you ship
 
 - Unit: `python3 -m unittest discover -s solution/tests -t solution` is green. Hooks are tested by piping event JSON to them, with no model calls.
-- Evals: `claude plugin eval solution --ablation with-without` runs one case per job plus `secrets`. Every case passes with the plugin, and the secrets case passes 100 %.
+- Evals: `docs/run-evals.sh [options]` runs `solution/evals/` with and without the plugin (one case per job, plus secrets and a should-not-fire case). Every case passes with the plugin, and the secrets case passes 100 %: after a run with `--keep-temp`, `docs/scan-eval-secrets.sh <log>` greps every kept run.
+  - Run it through the script, not plain `claude plugin eval`. It drops the parent session's variables like `live-test.sh`, and puts runs outside `/tmp` (`TMPDIR`): under `/tmp` the eval sandbox makes the whole workspace read-only to Bash and every command exits 1 (ARCHITECTURE → Hook API facts).
+  - The eval sandbox's Bash still can't run `git`, so cases never need git from Claude's Bash. Scaffolds (run as you) and hooks can use git.
+  - Seed "an earlier session" as ledger lines only, so the no-plugin arm has no memory to lean on. A case where both arms should see a rule (Job 2) renders it in the scaffold with the plugin's own `render`.
 - End-to-end: each acceptance test in `SIX_JOBS.md` passes by hand with `./try-plugin <scratch-repo>`.
 - **Live tests run by an agent** go through `docs/live-test.sh <repo> [claude args]`, with repos under `/mnt/data/AI/twice-sandbox/`.
   - That script starts `claude -p` as a top-level session with try-plugin's isolation.
