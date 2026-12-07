@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lib import enforce, hookio, paths, session  # noqa: E402
+from lib import enforce, hookio, ledger, paths, session  # noqa: E402
 from lib.owncmd import is_malformed_write, is_own_command  # noqa: E402
 
 HOW_TO = ("twice: run `twice` as a Bash command of its own, nothing chained before it, with the JSON "
@@ -31,6 +31,7 @@ def main(event):
     if tool not in ENFORCED_TOOLS:
         return None
     root = paths.find_root(event.get("cwd"))
+    ledger.prepare(root)  # a checkout or a new worktree since the last hook: rules agreed elsewhere apply here too
     if tool == "Bash":
         command = (event.get("tool_input") or {}).get("command") or ""
         if is_own_command(command):
