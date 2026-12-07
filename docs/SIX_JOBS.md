@@ -181,7 +181,11 @@ It's broad on purpose; Claude makes the final call. A remark only about now ("ju
 
 ## Eval results (Step 10, 6 Dec)
 
-`solution/evals/`, with versus without the plugin (haiku, 3 runs each): every case 1.00 with it; without it 01 0.20, 02 0.50, 03 0.50, 04 0.50, 05 0.67, 06 0.67, 07 0.73, 08 1.00, 09 1.00 (mean Δ +0.36). Details in BUILD_GUIDE Step 10.
+`solution/evals/`, with versus without the plugin (haiku, 3 runs each): every case 1.00 with it; without it 01 0.20, 02 0.50, 03 0.50, 04 0.50, 05 0.67, 06 0.67, 07 0.73, 08 1.00, 09 1.00 (mean Δ +0.36).
+
+Sonnet (7 Dec): every case scores 1.00 with the plugin. Without it: 01 0.20, 02 1.00, 03 0.50, 04 0.50, 05 0.89, 06 0.83, 07 1.00, 08 1.00, 09 1.00 (mean Δ +0.23). Sonnet's 02 baseline read the seeded ledger, which only twice writes, so that number is a lower bound.
+
+Details are in BUILD_GUIDE Step 10.
 
 ## Secrets (applies to every job — one leak scores the try 0)
 
