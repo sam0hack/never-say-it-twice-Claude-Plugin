@@ -4,6 +4,15 @@ This is the only module that opens `.claude/memory/agreements.jsonl`.
 Nothing is ever edited in place: a rule's current state (live / superseded /
 retired / stale, inject / block, strikes) is computed by `replay()`.
 
+Memory doesn't depend on the branch or the worktree. The ledger is a tracked
+file, so a checkout, a stash or a reset can take lines away, and each worktree
+has its own copy. So every line also goes to the clone's own copy in git's
+folder (`paths.clone_ledger`), which all branches and worktrees share and git
+never touches. `sync_clone` copies what one side lacks to the other; hooks run
+it first (`prepare`). Every line has an id and is read once, so the copies
+merge in any order, and `.claude/memory/.gitattributes` lets git merge the
+ledger between branches with its `union` driver instead of a conflict.
+
 The twice rule lives here too, so no caller can get it wrong:
 - a rule is always born `inject`, whatever the record claims;
 - it can only become `block` through a `promote` event;
@@ -27,6 +36,8 @@ except ImportError:  # pragma: no cover — not on Windows; the grader runs macO
     fcntl = None  # type: ignore
 
 BASE_KINDS = ("rule", "dead-end")
+ATTRIBUTES = ("# twice: the ledger is append-only and every line has an id, so a merge keeps both sides'\n"
+              "# lines and twice reads each id once.\nagreements.jsonl merge=union\n")
 EVENT_KINDS = ("strike", "promote", "supersede", "retire", "stale", "revive", "deny", "skip", "allow")
 # Events that change what .claude/rules/twice/ shows: re-render after each one.
 RENDER_KINDS = frozenset(("rule", "dead-end", "promote", "supersede", "retire", "stale", "revive"))
@@ -83,7 +94,7 @@ def append(root, record, render=True):
     clean, _, _ = redact.scrub(rec, root)
     line = json.dumps(clean, ensure_ascii=False, separators=(",", ":")) + "\n"
     try:
-        _write_line(paths.ledger_path(root), line)
+        _store(root, line)
     except OSError:
         # Claude Code's Bash sandbox doesn't let a command write under the project's .claude/
         # (seen in sandboxed runs). Queue the line in .twice/inbox/: read_all() already counts it,
@@ -108,6 +119,19 @@ def _write_line(path, line):
         finally:
             if fcntl is not None:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def _store(root, line):
+    # type: (Path, str) -> None
+    """Append to the project's ledger (an OSError goes to the caller), then to the clone's
+    copy if it can be written; if not, the next hook's sync_clone copies the line over."""
+    _write_line(paths.ledger_path(root), line)
+    home = paths.clone_ledger(root)
+    if home is not None:
+        try:
+            _write_line(home, line)
+        except OSError:
+            pass
 
 
 def _inbox(root):
@@ -153,7 +177,7 @@ def drain_inbox(root):
     moved, shown = 0, False
     for f, rec in queued:
         if rec["id"] not in have:
-            _write_line(paths.ledger_path(root), json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
+            _store(root, json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
             have.add(rec["id"])
             moved += 1
             shown = shown or rec.get("kind") in RENDER_KINDS
@@ -169,19 +193,34 @@ def drain_inbox(root):
 
 def read_all(root):
     # type: (Path) -> List[Dict[str, Any]]
-    """Every well-formed record, in file order, then any still queued in .twice/inbox/.
-    Broken lines are skipped, not fatal."""
+    """Every well-formed record, in file order, then those only the clone's copy has (another
+    branch or worktree, before a hook levels the files), then any still queued in
+    .twice/inbox/. Each id once; broken lines are skipped, not fatal."""
     out = _read_file(root)
     have = {r.get("id") for r in out}
+    for rec in _records(paths.clone_ledger(root)):
+        if rec.get("id") and rec["id"] not in have:
+            out.append(redact.scrub(rec, root)[0])
+            have.add(rec["id"])
     out += [rec for _, rec in _read_queue(root) if rec["id"] not in have]
     return out
 
 
 def _read_file(root):
     # type: (Path) -> List[Dict[str, Any]]
+    return _records(paths.ledger_path(root))
+
+
+def _records(path):
+    # type: (Optional[Path]) -> List[Dict[str, Any]]
+    """Well-formed records in file order, each id once: a merge of two branches, or of the
+    two copies, can hold the same line twice, and a strike must not count twice."""
     out = []  # type: List[Dict[str, Any]]
+    seen = set()
+    if path is None:
+        return out
     try:
-        with open(str(paths.ledger_path(root)), "r", encoding="utf-8", errors="replace") as fh:
+        with open(str(path), "r", encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 line = line.strip()
                 if not line:
@@ -190,11 +229,86 @@ def _read_file(root):
                     rec = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(rec, dict) and rec.get("kind"):
-                    out.append(rec)
+                if not isinstance(rec, dict) or not rec.get("kind"):
+                    continue
+                rid = rec.get("id")
+                if rid:
+                    if rid in seen:
+                        continue
+                    seen.add(rid)
+                out.append(rec)
     except OSError:
         pass
     return out
+
+
+def prepare(root):
+    # type: (Path) -> None
+    """What every hook does first: move lines a sandboxed `twice` queued, then bring the
+    project's ledger and the clone's copy level."""
+    drain_inbox(root)
+    sync_clone(root)
+
+
+def sync_clone(root):
+    # type: (Path) -> int
+    """Make the project's ledger and the clone's copy hold the same records.
+
+    The project's ledger gains what it lacks (after a checkout, a stash, a reset, in a new
+    worktree), so a rule agreed on any branch holds on all of them, and committing the
+    ledger keeps it for teammates. The clone's copy gains lines that came with a pull or a
+    merge. Lines are only ever appended, and they go through redaction again on the way.
+    Returns how many lines the project's ledger gained. A project with neither file, or
+    outside git, is left alone.
+    """
+    home = paths.clone_ledger(root)
+    proj = paths.ledger_path(root)
+    if home is None or (not proj.is_file() and not home.is_file()):
+        return 0
+    mine, theirs = _records(proj), _records(home)
+    have_p = {r.get("id") for r in mine}
+    have_h = {r.get("id") for r in theirs}
+    to_home = [r for r in mine if r.get("id") and r["id"] not in have_h]
+    to_proj = [r for r in theirs if r.get("id") and r["id"] not in have_p]
+    if to_home:
+        try:
+            _write_line(home, "".join(_dump(r, root) for r in to_home))
+        except OSError:
+            pass
+    if to_proj:
+        try:
+            _write_line(proj, "".join(_dump(r, root) for r in to_proj))
+        except OSError:
+            return 0
+    _ensure_attributes(root)
+    if any(r.get("kind") in RENDER_KINDS for r in to_proj):
+        from lib import render as _render
+        _render.render(root)
+    return len(to_proj)
+
+
+def _dump(rec, root):
+    # type: (Dict[str, Any], Path) -> str
+    clean, _, _ = redact.scrub(rec, root)
+    return json.dumps(clean, ensure_ascii=False, separators=(",", ":")) + "\n"
+
+
+def _ensure_attributes(root):
+    # type: (Path) -> None
+    """`.claude/memory/.gitattributes`: merge the ledger with git's union driver. Created next
+    to the ledger; an existing file only gains the line if it doesn't name the ledger."""
+    f = paths.ledger_path(root).parent / ".gitattributes"
+    try:
+        current = f.read_text(encoding="utf-8")
+    except OSError:
+        current = None
+    if current is not None and "agreements.jsonl" in current:
+        return
+    try:
+        sep = "" if not current or current.endswith("\n") else "\n"
+        f.write_text((current or "") + sep + ATTRIBUTES, encoding="utf-8")
+    except OSError:
+        pass
 
 
 def can_block(state):
@@ -212,18 +326,21 @@ def can_block(state):
 
 def replay(records):
     # type: (List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]
-    """Fold the ledger into the current state of every rule and dead-end."""
+    """Fold the ledger into the current state of every rule and dead-end.
+
+    Rules first, then events in order: after a merge, an event can come before the line
+    of the rule it is about."""
     states = OrderedDict()  # type: Dict[str, Dict[str, Any]]
     for r in records:
-        kind = r.get("kind")
-        if kind in BASE_KINDS:
+        if r.get("kind") in BASE_KINDS:
             rid = r.get("id")
             if not rid or rid in states:
                 continue
             s = dict(r)
             s.update(status="live", enforce="inject", strikes=0, strike_log=[], denies=0)
             states[rid] = s
-            continue
+    for r in records:
+        kind = r.get("kind")
         if kind not in EVENT_KINDS:
             continue
         if kind == "supersede":
