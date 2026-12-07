@@ -231,7 +231,7 @@ What the pilots caught in the plugin itself (each now has a unit test):
 - `twice enforce <id>`: prints a git `pre-commit` / `pre-push` snippet or a lint rule for a confirmed rule (E9). Prints only; installs nothing.
   - **As built (7 Dec):** `twice enforce [<id>] [--hook pre-commit|pre-push]` covers branch commits, pushes to a branch, force-pushes and protected paths. It prints no lint rule: `breaks` has no content pattern to build one from. Details in SIX_JOBS → Job 6.
 - Hidden failures (7 Dec, Job 4): a pipe or a printed `$?` no longer hides a failed command (SIX_JOBS → Job 4).
-- Memory across branches and worktrees (7 Dec, after the admins said: "Think of worktrees and branch-agnostic memory"). A rule agreed on any branch or worktree holds on all of them, and survives `stash`, `reset --hard` and `clean`. It is kept in a second copy in git's own folder; details in ARCHITECTURE → "Where the plugin writes". Tests: `solution/tests/test_branches.py`, all with real git. Live: a `claude --worktree` session saw the rule agreed in the main checkout, and the main checkout's `twice list` saw the rule agreed in the worktree.
+- Memory across branches and worktrees (7 Dec, after the admins said: "Think of worktrees and branch-agnostic memory"). A rule agreed on any branch or worktree holds on all of them, and survives `stash`, `reset --hard` and `clean`. It is kept in a second copy in git's own folder; details in ARCHITECTURE → "Where the plugin writes". Tests: `solution/tests/test_branches.py`, all with real git. Live: a `claude --worktree` session saw the rule agreed in the main checkout, and the main checkout's `twice list` saw the rule agreed in the worktree. Fixed during the demo rehearsal: always-on and folder rules now reach a new worktree's first session as well.
 - Failing command → instruction (Step 8 lessons).
 - With/without eval report (Step 10).
 - Unused rules flagged for retirement (decay, Step 6).
@@ -276,6 +276,8 @@ Pick a repo **you own** first. Check it for client names, internal URLs, `.env` 
 4. **1:30** — `git tag v1.2.0` → the rule retires live, and its line vanishes from the rule file.
 5. **1:55** — A command fails, then gets fixed. Next session, Claude gets it right first time; repeat → blocked with the fix.
 6. **2:25** — A `CLAUDE.md` line goes stale; Claude proposes the in-place fix. Then the eval report: with vs without. End on a teammate clone (optional).
+
+**As prepared (7 Dec):** the script is `docs/demo/SCRIPT.md`, the demo repo is built by `docs/demo/setup.sh`, and `docs/demo/rehearse.sh` runs every prompt headlessly. Seven scenes cover the six jobs plus `twice enforce`, a new worktree, and the eval table. Rehearsed in full with Sonnet at low effort, every beat as scripted. The rehearsal found one bug: the first session of a new worktree didn't get always-on or folder rules (ARCHITECTURE → SessionStart, step 0). Fixed and tested.
 
 ---
 
