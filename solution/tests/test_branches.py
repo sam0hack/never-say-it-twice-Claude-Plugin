@@ -193,6 +193,21 @@ class WorktreeTests(unittest.TestCase):
         git(self.repo, "worktree", "remove", "--force", str(self.wt))
         self.assertIn(r2, live_ids(self.repo), "kept after the worktree is gone")
 
+    def test_a_new_worktree_gets_its_rules_in_its_first_session(self):
+        npm = add(self.repo, {"what": "Use npm, not pnpm", "why": "the lockfile is package-lock.json",
+                              "quote": "use npm, not pnpm, from now on", "always": True, "until": "never"})
+        cents = add(self.repo, PAYMENTS)
+        git(self.repo, "worktree", "add", "-q", "-b", "fix", str(self.wt))
+        self.assertFalse(paths.rules_dir(self.wt).exists(), "nothing on disk when Claude Code starts")
+        ctx = hook("SessionStart", self.wt, source="startup")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("after this session's instructions loaded", ctx,
+                      "Claude Code read .claude/rules/ before the hook wrote them, so they're repeated")
+        self.assertIn(npm, ctx)
+        self.assertIn(cents, ctx)
+        self.assertIn("applies only to src/payments/**", ctx)
+        again = hook("SessionStart", self.wt, source="startup")["hookSpecificOutput"]["additionalContext"]
+        self.assertNotIn("after this session's instructions loaded", again, "the next session loads the files")
+
     def test_a_worktree_blocks_on_its_own_branch(self):
         rid = add(self.repo, COMMIT)
         self.assertEqual(run(self.repo, ["confirm", rid])[0], 0)
