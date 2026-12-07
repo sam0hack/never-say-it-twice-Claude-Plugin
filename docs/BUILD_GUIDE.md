@@ -288,3 +288,5 @@ Pick a repo **you own** first. Check it for client names, internal URLs, `.env` 
    - run the Job 1 test.
 3. `claude plugin eval solution` one last time from the pushed commit.
 4. Submit: plugin folder `solution/`; `./check` passes; network: no. Then the video link.
+
+**As run (7 Dec):** the user pushed `4f132b9`. Installed from GitHub into an empty Claude config: the marketplace and the plugin installed, and the installed copy matched `solution/` file for file. Job 1 test (haiku, low effort): session 1 kept the rule, and session 2 committed on a new branch. That session also showed a bug: `git checkout -b x && … && git commit` on main was counted as a break before it ran, and Claude Code then refused the command. Fixed: the break is recorded only after the call ran, and the branch is followed through the command (SIX_JOBS → Job 6). The fix changes the plugin code, so the final eval runs from the commit with the fix.
