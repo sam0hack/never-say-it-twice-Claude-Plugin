@@ -7,8 +7,9 @@ Bash:
   heredoc) is denied with the exact shape that works.
 Bash / Edit / Write / MultiEdit / NotebookEdit:
 - If the call matches a rule's `breaks` pattern, `lib/enforce.py` either denies
-  it (confirmed rule, with full provenance), or lets it through, records the
-  break as the rule's second signal, and tells Claude.
+  it (confirmed rule, with full provenance), or lets it through and notes the
+  break; PostToolUse records it as the rule's second signal once the call has
+  really run, and tells Claude.
 Anything else: no opinion, so Claude Code's normal permission rules apply.
 """
 
@@ -48,9 +49,7 @@ def main(event):
     verdict = enforce.check(root, event)
     if not verdict:
         return None
-    if "deny" in verdict:
-        return hookio.answer("PreToolUse", permissionDecision="deny", permissionDecisionReason=verdict["deny"])
-    return hookio.answer("PreToolUse", context=verdict["warn"], user_message=verdict["notice"])
+    return hookio.answer("PreToolUse", permissionDecision="deny", permissionDecisionReason=verdict["deny"])
 
 
 if __name__ == "__main__":
