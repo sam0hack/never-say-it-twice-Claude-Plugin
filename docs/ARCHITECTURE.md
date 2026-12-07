@@ -213,13 +213,15 @@ All hooks share these properties:
    - A twice *write* call in any other shape is denied with the exact form that works, so Claude retries at once. Live testing showed Claude otherwise hits a permission refusal with no hint, because Claude Code's own scanner flags JSON braces in an unapproved heredoc.
 2. **Breaks check** (`breaks.py`) against live rules:
    - `enforce == block` → `permissionDecision: "deny"` with the provenance block as `permissionDecisionReason`, and a `deny` event.
-   - `enforce == inject` → allow, append a `strike` (`violation`), replay; if that promotes the rule, append `promote`. Add `additionalContext`: *"this broke r-… (agreed …). Tell the user. Next time it will be blocked."*
+   - `enforce == inject` → allow, and note the break in the session file under the call's `tool_use_id` (a hash of the tool input if there's none). Nothing is written to the ledger yet: the call may still be refused by a permission prompt or the sandbox, or fail.
+   - The branch is followed through a Bash command, segment by segment: `git checkout -b|-B`, `git switch [-c|-C]` and `git checkout <local branch>` change it for the segments after them.
 3. **Dead-end repeat:** the Bash stem matches a dead-end whose `fix` is known and that has already failed twice (confirmed) → deny with the lesson. Otherwise allow.
 
 Note: PreToolUse `additionalContext` lands **next to the tool result**, i.e. after the call ran. Reminders that must arrive *before* the action come from `UserPromptSubmit` (prompt-time) or `PostToolUse` on `Read` (before the edit that follows a read).
 
 ### `PostToolUse`
 
+- **A noted break that really ran** (Bash, Edit, Write, MultiEdit, NotebookEdit): append a `strike` (`violation`), replay; if that promotes the rule, append `promote`. Add `additionalContext`: *"that call broke r-… (agreed …). Tell the user. Next time it will be blocked."* A Bash success that a pipe or a printed code shows was a failure counts as not run.
 - `Read` / `Glob` / `Grep` on a path in a live rule's `scope.paths` that isn't natively rendered (rare; e.g. a rule with `paths` *and* `breaks`) → inject once.
 - A successful `git tag|merge|pull|checkout|switch|branch -d|commit` → re-run the expiry sweep for rules whose `until` could now fire. A `retire` gives one line in context and a re-render.
 - An Edit or Write to `CLAUDE.md`, `AGENTS.md` or `.claude/rules/**` (not twice's own) → re-import the written rules and re-render. A line rewritten in place then never coexists with a duplicate rendered line.
@@ -227,6 +229,7 @@ Note: PreToolUse `additionalContext` lands **next to the tool result**, i.e. aft
 
 ### `PostToolUseFailure` (verified: a failing Bash command fires this, *not* PostToolUse)
 
+- A break PreToolUse noted for this call is dropped: a command that failed broke nothing.
 - Input has `error: "Exit code N\n<stderr…>"`. Redact it, take the command stem (first two non-flag tokens), and store a pending failure in the session file.
 - Not learned from: exploring commands (`ls`, `grep`, `git status`…), inline one-liners (`node -e`, `python3 -c`), and an error that is only Claude Code's own bookkeeping (`…/cwd-XXXX: Read-only file system`, when the shell's temp dir isn't writable every command reports exit 1 whatever it did).
 - A stem that already has a `dead-end` in the ledger → `strike` (`repeat-failure`). On confirm, `promote`, so the next attempt is denied with the fix.
