@@ -178,7 +178,7 @@ All hooks share these properties:
 
 ### `SessionStart` (startup, resume, clear, compact)
 
-0. `ledger.prepare` (every hook does this first): move queued lines in, and level the project's ledger with the clone's copy.
+0. Note which rule ids are in `.claude/rules/twice/` now: that's what Claude Code loaded, since it reads the files before any hook runs. Then `ledger.prepare` (every hook does this first): move queued lines in, and level the project's ledger with the clone's copy. That can render, so the note must come first: in a new worktree, every rule file is written here. Rules rendered during this hook are repeated in `additionalContext`, scoped ones with their paths, so they apply in this session too. Found while rehearsing the demo (7 Dec): the first session of a new `claude --worktree` ran `pnpm test` despite an always-on "use npm, not pnpm".
 1. Replay the ledger. Run the expiry sweep (`expiry.py`), the staleness sweep (rule `referents` plus referents found in `CLAUDE.md` and `.claude/rules/*.md` by `instructions.py`), and the decay sweep (E11). Append `retire` / `stale` events. Re-render.
 2. Emit `additionalContext` (≤ 15 lines):
    - One standing line: *"twice is active. When the user agrees a lasting rule or corrects you, record it with `twice add` (see the twice skill). `twice why <id>` shows provenance."*
