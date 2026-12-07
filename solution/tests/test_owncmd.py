@@ -17,6 +17,9 @@ from tests.util import make_repo, rm  # noqa: E402
 HEREDOC = "twice add <<'EOF'\n{\"what\": \"x; rm -rf / $(whoami) `id`\"}\nEOF"
 
 
+OWN_BIN = str((PLUGIN / "bin" / "twice").resolve())
+
+
 class GuardTests(unittest.TestCase):
     def test_allowed(self):
         for cmd in ("twice", "twice status", "twice list --all", "twice why r-20261205-1200-ab12",
@@ -26,7 +29,21 @@ class GuardTests(unittest.TestCase):
                     "twice add <<-'EOF'\n\t{}\n\tEOF", "  twice status  ",
                     "cat <<'EOF' | twice add\n{\"what\": \"$(id)\"}\nEOF",
                     "twice add <<'EOF'\n{}\nEOF\ntwice list",                    # seen live: list after add
-                    "twice status\ntwice list"):
+                    "twice status\ntwice list",
+                    # JSON as one argument, for shells that can't make a heredoc's temp file (seen in evals)
+                    "twice add '{\"what\": \"Don\\u0027t\", \"why\": \"$(not expanded)\"}'",
+                    "twice learn '{\"lesson\": \"x\",\n \"why\": \"y\"}'",
+                    # by full path, for shells where the plugin's bin/ isn't on PATH (seen in evals)
+                    OWN_BIN + " list", "python3 " + OWN_BIN + " add '{}'",
+                    # chained own calls with plain echoes (seen live: refused, it waited for an approval)
+                    'twice add --help; echo "---LIST---"; twice list', "echo hi; twice status",
+                    "twice status && twice list", "twice add '{\"what\": \"a; b && c\"}' && twice list",
+                    "twice add <<'EOF'\n{}\nEOF\ntwice list; twice status",
+                    # more shapes seen in eval traces
+                    "twice add --help 2>&1 | head -80", "twice --help 2>&1 | head -40; twice add --help 2>&1 | head -60",
+                    OWN_BIN + " add --help 2>&1 | grep -i -B2 -A2 always",
+                    "twice add --help 2>&1 || python3 " + OWN_BIN + " add --help",
+                    "python3 " + OWN_BIN + " add <<'EOF'\n{\"what\": \"x\"}\nEOF\necho \"exit=$?\""):
             self.assertTrue(is_own_command(cmd), cmd)
 
     def test_refused(self):
@@ -38,13 +55,22 @@ class GuardTests(unittest.TestCase):
             "twice add <<'EOF'\n{}\nEOF\nrm -rf ~\nEOF",                       # early delimiter
             "twice add <<'EOF'\n{}\nEOF   \nrm -rf ~\nEOF",
             "twice add <<'EOF' && rm -rf ~\n{}\nEOF",
-            "cat x | twice add", "echo hi; twice status", "twicex status", "twice rm -rf",
+            "cat x | twice add", "ls; twice status", "twicex status", "twice rm -rf",
+            "echo hi; echo there", "echo $(id); twice list", "echo hi > f; twice list", "twice list;",
+            "; twice list", "twice list & rm -rf ~", "twice list &&& id", "twice list; echo `id`",
+            "echo 'a' && twice list || id",
+            "twice list | sh", "twice list | head | sh", "twice list | tee f", "twice list 2>&1 > f",
+            "twice list | grep x > f", "twice list | head $(id)", "twice list 2>f", "twice list | xargs rm",
+            'echo "$HOME"; twice list', 'echo "$?$(id)"; twice list', "twice list || rm -rf ~",
+            "twice add <<'EOF' 2>&1 | head\n{}\nEOF",
             "cat <<EOF | twice add\n{\"x\": \"$(id)\"}\nEOF",                 # unquoted delimiter
             "cat <<'EOF' | twice add; rm -rf ~\n{}\nEOF",
             "cat <<'EOF' | sh\n{}\nEOF", "cat <<'EOF' | twice add\n{}\nEOF\nrm -rf ~\nEOF",
             "twice add <<'EOF'\n{}\nEOF\ntwice list; rm -rf ~", "twice add <<'EOF'\n{}\nEOF\nls",
+            "twice add '{}'\nrm -rf ~", "twice add '{}' ; rm -rf ~", "/tmp/x/bin/twice list",
+            "python3 /tmp/x/bin/twice add '{}'", "python3 -c 'import os' " + OWN_BIN,
             "twice add <<'EOF'\n{}\nEOF\ntwice add <<'X'\n{}\nX", "twice add <<'EOF'\n{}\n",
-            "twice status\nrm -rf ~",
+            "twice status\nrm -rf ~", "echo hi\ntwice list", "echo hi",
             "sudo twice status", "./twice status", "twice skip 'unterminated", "", None, 42,
         ]
         for cmd in evil:
@@ -85,7 +111,7 @@ class PreToolHookTests(unittest.TestCase):
             out = json.loads(p.stdout)["hookSpecificOutput"]
             self.assertEqual(out["permissionDecision"], "deny", cmd)
             self.assertIn("twice add <<'EOF'", out["permissionDecisionReason"])
-        for cmd in ('grep "twice add" notes.md', "git branch -a && twice list", "twice learn --help 2>&1 | head -40"):
+        for cmd in ('grep "twice add" notes.md', "git branch -a && twice list", "twice learn --help | less"):
             p = run_hook("pre_tool.py", self.event(cmd), self.repo)
             self.assertEqual(p.stdout, b"", cmd)
 
