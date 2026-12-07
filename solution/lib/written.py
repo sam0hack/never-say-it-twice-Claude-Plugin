@@ -8,6 +8,10 @@ is imported as a twice rule with origin "instruction-file". Being written down
 counts as the first signal, so the first observed break confirms it and the
 next attempt is blocked.
 
+The ledger is shared by every branch (lib/ledger.py), but the instruction
+files aren't: a line can be on one branch and not on another. So an import
+retired because its line went away comes back to life when the line is back.
+
 These rules exist only to enforce. They're never rendered or recalled, because
 the file already says them (no duplicates). The import is idempotent, keyed by
 file plus line text; when the line is edited or removed, the imported rule
@@ -32,6 +36,7 @@ _BRANCH = re.compile(_NEG + r"\s+(?:ever\s+)?(commit|push)\w*(?:\s+\w+){0,3}?\s+
                      r"(main|master|develop|trunk|production|release)`?\b", re.I)
 _REASON = re.compile(r"(?:\b(?:because|since|so\s+that)\b|[;—–]|--)\s*(.{3,200})", re.I)
 _BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+LINE_GONE = "the line was edited or removed in "
 
 
 def _stem_regex(command):
@@ -127,19 +132,25 @@ def candidates(root):
 
 def sync(root):
     # type: (Path) -> Dict[str, List[str]]
-    """Import new checkable lines, retire imports whose line is gone. Returns {added, retired} ids."""
+    """Import new checkable lines, retire imports whose line is gone, revive those whose line
+    is back (another branch). Returns {added, retired, revived} ids."""
     root = Path(root)
     found = candidates(root)
     has_ledger = paths.ledger_path(root).is_file()
     if not found and not has_ledger:
-        return {"added": [], "retired": []}
+        return {"added": [], "retired": [], "revived": []}
     states = ledger.state(root) if has_ledger else {}
     imported = {(s.get("source") or {}).get("key"): s for s in states.values()
                 if s.get("origin") == "instruction-file" and (s.get("source") or {}).get("key")}
-    added, retired = [], []
+    added, retired, revived = [], [], []
     keys_now = {c["key"] for c in found}
     for c in found:
-        if c["key"] in imported:
+        s = imported.get(c["key"])
+        if s is not None:
+            if s["status"] == "retired" and (s.get("status_reason") or "").startswith(LINE_GONE):
+                ledger.append(root, {"kind": "revive", "ref": s["id"], "who": "twice",
+                                     "reason": "the line is back in {}".format(c["file"])}, render=False)
+                revived.append(s["id"])
             continue
         blame = _blame(root, c["file"], c["line"])
         rec = {"kind": "rule", "what": c["text"][:200],
@@ -154,7 +165,7 @@ def sync(root):
     for key, s in imported.items():
         if key not in keys_now and s["status"] == "live":
             ledger.append(root, {"kind": "retire", "ref": s["id"], "who": "twice",
-                                 "reason": "the line was edited or removed in {}".format(
-                                     (s.get("source") or {}).get("file"))}, render=False)
+                                 "reason": LINE_GONE + str((s.get("source") or {}).get("file"))},
+                          render=False)
             retired.append(s["id"])
-    return {"added": added, "retired": retired}
+    return {"added": added, "retired": retired, "revived": revived}
