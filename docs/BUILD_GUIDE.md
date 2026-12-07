@@ -229,6 +229,8 @@ What the pilots caught in the plugin itself (each now has a unit test):
 ## Step 11 — Extensions (tiebreakers; each must appear in the video)
 
 - `twice enforce <id>`: prints a git `pre-commit` / `pre-push` snippet or a lint rule for a confirmed rule (E9). Prints only; installs nothing.
+  - **As built (7 Dec):** `twice enforce [<id>] [--hook pre-commit|pre-push]` covers branch commits, pushes to a branch, force-pushes and protected paths. It prints no lint rule: `breaks` has no content pattern to build one from. Details in SIX_JOBS → Job 6.
+- Hidden failures (7 Dec, Job 4): a pipe or a printed `$?` no longer hides a failed command (SIX_JOBS → Job 4).
 - Failing command → instruction (Step 8 lessons).
 - With/without eval report (Step 10).
 - Unused rules flagged for retirement (decay, Step 6).
@@ -244,7 +246,13 @@ Replace the top-level `README.md`:
 2. Install: `/plugin marketplace add sam0hack/never-say-it-twice-Claude-Plugin`, then `/plugin install twice@twice`.
 3. **What it writes, where:** the tree from ARCHITECTURE, with COMMIT / NOT COMMITTED for each path.
 4. **Network and model calls: none by the plugin.** It asks the Claude session you're already running to fill in records through the local `twice` command.
-5. Commands: `twice …` and `/twice`.
+4a. **Runtime requirements** (admins asked for this, 7 Dec):
+    - macOS or Linux, and `python3` 3.8 or newer, standard library only. It comes with macOS's developer tools (installed with git) and with every Linux distribution.
+    - Nothing to install and no network.
+    - Without a usable python3, twice turns itself off and says so once at session start. It never shows hook errors.
+    - git is used when present: for `who`, tags and merges.
+4b. **No approvals needed:** twice's own commands are let through by its PreToolUse hook. Everything else follows the project's own permission settings.
+5. Commands: `twice …` (show `twice enforce` printing a git hook) and `/twice`.
 6. An eval report screenshot (with versus without).
 7. Credits: the public plugins read for ideas (claude-mem, agentmemory, jevmem, CARL, Live Rules, pro-workflow); no code copied.
 
