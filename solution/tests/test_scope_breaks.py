@@ -86,6 +86,26 @@ class BreaksTests(unittest.TestCase):
         self.assertIsNone(breaks.broken_by(self.legacy, self.call(command="rm -rf src/legacy")),
                           "path-only breaks don't judge Bash")
 
+    def test_branch_switches_inside_a_command(self):
+        from lib.breaks import _UNKNOWN, branch_switch
+        local = ["main", "dev"]
+        for seg, to in [("git checkout -b fix", "fix"), ("git switch -c fix", "fix"), ("git switch --create=fix", "fix"),
+                        ("git -C . checkout -B x", "x"), ("git checkout main", "main"), ("git switch dev", "dev"),
+                        ("git checkout -- README.md", None), ("git checkout HEAD -- a", None),
+                        ("git checkout README.md", None), ("git status", None), ("echo git checkout -b x", None),
+                        ("git checkout -", _UNKNOWN), ("git switch --detach v1", _UNKNOWN)]:
+            self.assertIs(branch_switch(seg, local), to, seg) if to in (None, _UNKNOWN) else \
+                self.assertEqual(branch_switch(seg, local), to, seg)
+        self.assertIsNone(branch_switch("git checkout main"), "not known to be a branch: maybe a file")
+        rule = {"breaks": {"command": r"\bgit\s+(commit|push)\b", "branch": "main"}}
+        for cmd, on, hit in [("git checkout -b f && git commit -am x", "main", False),
+                             ("git commit -am x && git checkout -b f", "main", True),
+                             ("git checkout main && git commit -am x", "dev", True),
+                             ("git checkout - && git commit -am x", "dev", False),
+                             ("git checkout dev; git checkout main; git push", "dev", True)]:
+            call = {"tool": "Bash", "command": cmd, "branch": on, "local_branches": local}
+            self.assertEqual(bool(breaks.broken_by(rule, call)), hit, cmd)
+
     def test_nothing_checkable_never_breaks(self):
         for rule in ({}, {"breaks": None}, {"breaks": {}}, {"breaks": {"tools": ["Bash"]}}):
             self.assertIsNone(breaks.broken_by(rule, self.call(command="git commit")))
