@@ -24,23 +24,30 @@ DECAY_SESSIONS = 10
 
 def main(event):
     root = paths.find_root(event.get("cwd"))
+    ledger.drain_inbox(root)  # records a sandboxed `twice` command queued
     sid = event.get("session_id")
     imported = written.sync(root)
     has_ledger = paths.ledger_path(root).is_file()
+    loaded = render.ids_on_disk(root)
     report = sweep.run(root) if has_ledger else {"retired": [], "stale": []}
     if has_ledger:
         render.render(root)
     states = ledger.state(root) if has_ledger else {}
     live = ledger.live(states)
+    # Claude Code read .claude/rules/ before this hook ran: rules rendered just now (a ledger
+    # that arrived without its rendered files, e.g. a merge) would only load next session.
+    late = [r for r in live if r["id"] in render.ids_on_disk(root) - loaded]
 
     parts = []
-    memory = "{} live rule(s); always-on ones are in .claude/rules/twice/always.md".format(len(live)) \
-        if live else "no agreements kept for this project yet"
+    always_md = (paths.rules_dir(root) / "always.md").is_file()
+    memory = "{} live rule(s){}".format(len(live), "; always-on ones are in .claude/rules/twice/always.md"
+                                        if always_md else "") if live else "no agreements kept for this project yet"
     parts.append(
         "twice {} (project memory) is active: {}. When the user agrees a lasting rule for this project, "
         "restates one, or corrects you, record it with the `twice` command, run as its own Bash command (the "
-        "twice skill shows how; `twice add --help` lists the fields). `twice list` shows what is kept."
-        .format(VERSION, memory))
+        "twice skill shows how; `twice add --help` lists the fields). `twice list` shows what is kept. If the "
+        "shell says `twice` isn't found, call it as `python3 {}`."
+        .format(VERSION, memory, Path(__file__).resolve().parent.parent / "bin" / "twice"))
 
     if imported["added"]:
         new = [states[i] for i in imported["added"] if i in states]
@@ -48,12 +55,38 @@ def main(event):
                      "confirms it, and the next attempt is blocked.\n" + "\n".join(
                          "- {}:{} {} [{}]".format(r["source"]["file"], r["source"]["line"], r["what"], r["id"])
                          for r in new))
+    if late:
+        parts.append("\n".join(
+            ["twice: these kept rules were written to .claude/rules/twice/ after this session's instructions "
+             "loaded, so they're repeated here (they apply now):"]
+            + [recall.line(r) + ("; applies only to " + ", ".join((r.get("scope") or {})["paths"])
+                                 if (r.get("scope") or {}).get("paths") and not r.get("always") else "")
+               for r in late]))
     changed = sweep.describe(report)
     if imported["retired"]:
         changed.append("- {} written rule(s) stopped being enforced: their line was edited or removed".format(
             len(imported["retired"])))
     if changed:
         parts.append("twice: since the last session\n" + "\n".join(changed))
+
+    hygiene = []
+    pool = instructions.lines(root)
+    for o in instructions.outdated_by(root, live, all_lines=pool):
+        l, r = o["line"], o["rule"]
+        hygiene.append("- {}:{} \"{}\" is older than the kept rule {} \"{}\" ({}, {}) on the same subject: "
+                       "if it's outdated, rewrite that line in place to the new rule.".format(
+                           l["file"], l["line"], l["text"][:100], r["id"], r.get("what"), r.get("who"),
+                           (r.get("when") or "")[:10]))
+    for d in instructions.duplicate_lines(root, all_lines=pool):
+        hygiene.append("- {}:{} and {}:{} say the same thing: keep one.".format(
+            d["a"]["file"], d["a"]["line"], d["b"]["file"], d["b"]["line"]))
+    for f in instructions.long_files(root):
+        hygiene.append("- {} is {} lines (aim for under {}): move rules that only matter for some folders into "
+                       ".claude/rules/<topic>.md with `paths:`.".format(f["file"], f["lines"],
+                                                                       instructions.LONG_FILE_LINES))
+    if hygiene:
+        parts.append("twice: keeping the instruction files clean (mention it to the user; fix with an in-place "
+                     "edit they approve):\n" + "\n".join(hygiene))
 
     stale_lines = instructions.scan(root)
     if stale_lines:
