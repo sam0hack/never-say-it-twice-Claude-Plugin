@@ -231,6 +231,7 @@ What the pilots caught in the plugin itself (each now has a unit test):
 - `twice enforce <id>`: prints a git `pre-commit` / `pre-push` snippet or a lint rule for a confirmed rule (E9). Prints only; installs nothing.
   - **As built (7 Dec):** `twice enforce [<id>] [--hook pre-commit|pre-push]` covers branch commits, pushes to a branch, force-pushes and protected paths. It prints no lint rule: `breaks` has no content pattern to build one from. Details in SIX_JOBS → Job 6.
 - Hidden failures (7 Dec, Job 4): a pipe or a printed `$?` no longer hides a failed command (SIX_JOBS → Job 4).
+- Memory across branches and worktrees (7 Dec, after the admins said: "Think of worktrees and branch-agnostic memory"). A rule agreed on any branch or worktree holds on all of them, and survives `stash`, `reset --hard` and `clean`. It is kept in a second copy in git's own folder; details in ARCHITECTURE → "Where the plugin writes". Tests: `solution/tests/test_branches.py`, all with real git. Live: a `claude --worktree` session saw the rule agreed in the main checkout, and the main checkout's `twice list` saw the rule agreed in the worktree.
 - Failing command → instruction (Step 8 lessons).
 - With/without eval report (Step 10).
 - Unused rules flagged for retirement (decay, Step 6).
@@ -257,6 +258,11 @@ Replace the top-level `README.md`:
 7. Credits: the public plugins read for ideas (claude-mem, agentmemory, jevmem, CARL, Live Rules, pro-workflow); no code copied.
 
 **Exit:** `./check` has no FAIL.
+
+**As built (7 Dec):** `README.md` is written, and the brief is kept as `docs/BRIEF.md`. `./check` is all PASS.
+- There's no `/twice` slash command: the `twice` command and the skill cover it.
+- The eval results are a table, not a screenshot.
+- Every claim was checked against the code. For example, hook timing was measured at about 0.1 s each on a small repo.
 
 ---
 
