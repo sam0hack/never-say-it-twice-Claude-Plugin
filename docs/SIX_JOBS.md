@@ -159,6 +159,8 @@ It's broad on purpose; Claude makes the final call. A remark only about now ("ju
 
 **Behaviour.**
 - A rule with `breaks` stated once is enforce `inject`. The first time Claude breaks it, the call goes through, a `strike` (`violation`) is appended, the rule is promoted, and Claude is told to tell the user.
+  - The strike is written only once the call has really run (PostToolUse). PreToolUse just notes the break against the call's `tool_use_id`. A call that is then refused (a permission prompt, the sandbox) or fails (PostToolUseFailure, or a failure a pipe hid) broke nothing and leaves no strike. Found in the fresh install test (7 Dec): a refused command had been counted as a break.
+  - The branch is followed through the command. `git checkout -b fix && git commit` on main commits on `fix`, so it's no break; `git checkout main && git commit` from a feature branch commits on main, so it is one. `git checkout <name>` counts as a switch only when `<name>` is a local branch, since it can also restore a file.
 - A **correction** from the user ("I told you not to…", "again?!") → `strike` (`correction`) on the matching rule → promote.
 - **A written rule** (a line in the user's `CLAUDE.md`) that Claude breaks:
   - When the scan of the instructions finds a line with a checkable shape (a path, a command, a branch), it is imported as an `origin: instruction-file` rule. Being written down counts as signal 1, so the first observed break promotes it.
