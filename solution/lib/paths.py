@@ -3,19 +3,24 @@
 The hooks and the `twice` command must agree on the project root even though
 they start from different places (hooks get CLAUDE_PROJECT_DIR; the Bash tool's
 cwd may be a subfolder). `find_root` walks up to the nearest existing ledger,
-then the git toplevel (or, when git can't run, the nearest `.git`), then falls
-back to where it started.
+but never past the top of a checkout (a folder holding `.git`), so a worktree
+inside the project, such as `.claude/worktrees/<name>`, is its own root. Then
+it tries the git toplevel, then falls back to where it started.
+
+`clone_ledger` is the second copy of the ledger that every branch and worktree
+of one clone shares, kept in git's own folder: see lib/ledger.py `sync_clone`.
 """
 
 import os
 import re
 import subprocess
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 LEDGER_REL = Path(".claude") / "memory" / "agreements.jsonl"
 RULES_REL = Path(".claude") / "rules" / "twice"
 STATE_REL = Path(".twice")
+CLONE_REL = Path("twice")  # inside the git common dir
 
 GIT_TIMEOUT_S = 2.0
 
@@ -62,13 +67,63 @@ def find_root(start=None):
     for d in _ancestors(base):
         if (d / LEDGER_REL).is_file():
             return d
+        if (d / ".git").exists():
+            return d  # the top of this checkout: a ledger further up belongs to another one
     top = git(base, "rev-parse", "--show-toplevel")
     if top:
         return Path(top)
-    for d in _ancestors(base):  # no usable git binary (a sandboxed shell): find .git ourselves
-        if (d / ".git").exists():
-            return d
     return base
+
+
+def git_dirs(root):
+    # type: (Path) -> Tuple[Optional[Path], Optional[Path]]
+    """(top, common): the checkout's top folder, and the git folder that all of the clone's
+    worktrees share. (None, None) outside git. Read from the files themselves, as git
+    does, so it also works where git can't run (Claude Code's sandboxed shell).
+
+    A main checkout has a `.git` folder: that is the common dir. A linked worktree or a
+    submodule has a `.git` file saying `gitdir: <path>`; a worktree's git dir then names
+    the common dir in its `commondir` file, a submodule's git dir is its own.
+    """
+    for d in _ancestors(Path(root)):
+        g = d / ".git"
+        try:
+            if g.is_dir():
+                return d, g
+            if not g.is_file():
+                continue
+            text = g.read_text(encoding="utf-8", errors="replace").strip()
+            if not text.startswith("gitdir:"):
+                return None, None
+            gd = Path(text[len("gitdir:"):].strip())
+            gd = gd if gd.is_absolute() else d / gd
+            common = gd
+            cf = gd / "commondir"
+            if cf.is_file():
+                c = Path(cf.read_text(encoding="utf-8", errors="replace").strip())
+                common = c if c.is_absolute() else gd / c
+            return d, Path(os.path.normpath(str(common)))
+        except OSError:
+            return None, None
+    return None, None
+
+
+def clone_ledger(root):
+    # type: (Path) -> Optional[Path]
+    """The clone's own copy of the ledger, in the git common dir: one file for every branch
+    and every worktree, which checkout, stash, reset and clean never touch. A project in a
+    subfolder of the repo gets its own file. None outside git."""
+    top, common = git_dirs(root)
+    if common is None or top is None:
+        return None
+    base = common / CLONE_REL
+    try:
+        rel = Path(root).resolve().relative_to(top.resolve())
+    except (ValueError, OSError):
+        rel = Path(".")
+    if str(rel) not in ("", "."):
+        base = base / "projects" / rel
+    return base / "agreements.jsonl"
 
 
 def user_name(root):
@@ -91,7 +146,9 @@ def _config_name(root):
     xdg = Path(os.environ.get("XDG_CONFIG_HOME") or str(home / ".config"))
     globals_ = [Path(os.environ["GIT_CONFIG_GLOBAL"])] if os.environ.get("GIT_CONFIG_GLOBAL") else [
         home / ".gitconfig", xdg / "git" / "config"]
-    for f in [root / ".git" / "config"] + globals_:
+    _, common = git_dirs(root)
+    repo_config = [common / "config"] if common is not None else []
+    for f in repo_config + globals_:
         try:
             lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
