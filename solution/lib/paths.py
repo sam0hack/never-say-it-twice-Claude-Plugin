@@ -3,10 +3,12 @@
 The hooks and the `twice` command must agree on the project root even though
 they start from different places (hooks get CLAUDE_PROJECT_DIR; the Bash tool's
 cwd may be a subfolder). `find_root` walks up to the nearest existing ledger,
-then the git toplevel, then falls back to where it started.
+then the git toplevel (or, when git can't run, the nearest `.git`), then falls
+back to where it started.
 """
 
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import List, Optional
@@ -63,6 +65,9 @@ def find_root(start=None):
     top = git(base, "rev-parse", "--show-toplevel")
     if top:
         return Path(top)
+    for d in _ancestors(base):  # no usable git binary (a sandboxed shell): find .git ourselves
+        if (d / ".git").exists():
+            return d
     return base
 
 
@@ -70,7 +75,37 @@ def user_name(root):
     # type: (Path) -> str
     """Who said it: the project's git user.name, else "you"."""
     name = git(root, "config", "user.name")
+    if name is None and git(root, "--version") is None:
+        name = _config_name(root)  # git itself can't run here, not merely unset
     return name if name else "you"
+
+
+_NAME_LINE = re.compile(r"^\s*name\s*=\s*(.+?)\s*$")
+
+
+def _config_name(root):
+    # type: (Path) -> str
+    """user.name read from the config files themselves, for shells that can't run git
+    (Claude Code's sandbox denies it). Repo config first, then the global ones."""
+    home = Path(os.path.expanduser("~"))
+    xdg = Path(os.environ.get("XDG_CONFIG_HOME") or str(home / ".config"))
+    globals_ = [Path(os.environ["GIT_CONFIG_GLOBAL"])] if os.environ.get("GIT_CONFIG_GLOBAL") else [
+        home / ".gitconfig", xdg / "git" / "config"]
+    for f in [root / ".git" / "config"] + globals_:
+        try:
+            lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        section = ""
+        for line in lines:
+            t = line.strip()
+            if t.startswith("["):
+                section = t.strip("[]").strip().lower()
+                continue
+            m = _NAME_LINE.match(line)
+            if section == "user" and m:
+                return m.group(1).strip('"')
+    return ""
 
 
 def ledger_path(root):
