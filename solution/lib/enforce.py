@@ -3,9 +3,12 @@
 For a Bash / Edit / Write / MultiEdit / NotebookEdit call, every live rule
 whose `breaks` pattern matches is either:
 - confirmed (enforce "block"): the call is denied, with full provenance;
-- not yet confirmed (enforce "inject"): the call goes through, the break is
-  recorded as a strike (the second signal), and the rule is promoted, so the
-  next attempt is blocked. Claude is told to tell the user.
+- not yet confirmed (enforce "inject"): the call goes through. PreToolUse
+  only notes it (`check`); once the call has run, PostToolUse records the break
+  as a strike (the second signal) and promotes the rule, so the next attempt is
+  blocked, and Claude is told to tell the user (`settle`). A call that is then
+  refused (a permission prompt, a sandbox) or fails broke nothing, so it leaves
+  no strike.
 Dead-ends are only ever denied once confirmed: re-running a command that
 failed isn't "breaking a rule" (failures are counted in Step 8).
 
@@ -14,10 +17,12 @@ approval) lifts one rule for the rest of the session.
 """
 
 import hashlib
+import json
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from lib import breaks, expiry, ledger, session
+from lib import breaks, expiry, ledger, paths, session
 from lib.cli import describe_breaks, describe_scope
 from lib.scope import rel_path
 
@@ -29,9 +34,18 @@ def call_from_event(root, event, need_branch):
     tool = event.get("tool_name") or ""
     ti = event.get("tool_input") or {}
     files = [ti.get(k) for k in ("file_path", "notebook_path") if isinstance(ti.get(k), str)]
-    return {"tool": tool, "command": ti.get("command") if tool == "Bash" else None,
+    command = ti.get("command") if tool == "Bash" else None
+    return {"tool": tool, "command": command,
             "paths": [rel_path(root, f) for f in files],
-            "branch": expiry.current_branch(root) if need_branch else None}
+            "branch": expiry.current_branch(root) if need_branch else None,
+            "local_branches": _local_branches(root) if need_branch and "checkout" in (command or "") else None}
+
+
+def _local_branches(root):
+    # type: (Path) -> List[str]
+    """So `git checkout main` reads as a switch to a branch, not a file restore."""
+    out = paths.git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads/")
+    return out.split("\n") if out else []
 
 
 def _quote(text, n=120):
@@ -68,9 +82,24 @@ def deny_reason(r, how):
     return "\n".join(lines)
 
 
+PENDING_MAX_AGE_S = 3600
+
+
+def call_key(event):
+    # type: (Dict[str, Any]) -> str
+    """The same key for a call's PreToolUse and its PostToolUse."""
+    if event.get("tool_use_id"):
+        return "id:" + str(event["tool_use_id"])[:80]
+    raw = json.dumps([event.get("tool_name"), event.get("tool_input")], sort_keys=True, default=str)
+    return "in:" + hashlib.sha256(raw.encode()).hexdigest()[:24]
+
+
 def check(root, event):
     # type: (Path, Dict[str, Any]) -> Optional[Dict[str, Any]]
-    """{"deny": reason} | {"warn": context, "notice": user line} | None"""
+    """PreToolUse. {"deny": reason} for a confirmed rule, else None.
+
+    A rule that isn't confirmed yet doesn't block: the break is noted for `settle`, which
+    records it once the call has really run."""
     states = ledger.state(root)
     candidates = [r for r in ledger.live(states) if ledger.can_block(r)]
     if not candidates:
@@ -79,7 +108,7 @@ def check(root, event):
     call = call_from_event(root, event, need_branch)
     sid = event.get("session_id")
     exceptions = set((session.load(root, sid).get("exceptions") or {}).keys())
-    denies, warns, notices = [], [], []
+    denies, noted = [], []
     for r in candidates:
         if r["id"] in exceptions:
             continue
@@ -91,17 +120,50 @@ def check(root, event):
             ledger.append(root, {"kind": "deny", "ref": r["id"], "tool": call["tool"], "input_hash": digest})
             denies.append(deny_reason(r, how))
         elif r.get("kind") == "rule":
-            s, promoted = ledger.add_strike(root, r["id"], "violation", who="agent", detail=how)
-            later = ("it is now confirmed: the next attempt will be blocked" if promoted
-                     else "it reminds only (no confirmed block yet)")
-            warns.append("twice: this call breaks {} \"{}\" (why: {}; agreed {} by {}). It went through because "
-                         "the rule wasn't confirmed yet; {}. Tell the user what you did and offer to undo it."
-                         .format(r["id"], r.get("what"), r.get("why"), (r.get("when") or "")[:10],
-                                 r.get("who"), later))
-            notices.append("Claude broke \"{}\" ({}); {}".format(_quote(r.get("what"), 60), r["id"], later))
+            noted.append([r["id"], how])
         session.mark_used(root, [r["id"]])
     if denies:
         return {"deny": "\n\n".join(denies)}
-    if warns:
-        return {"warn": "\n".join(warns), "notice": "twice: " + "; ".join(notices)}
+    if noted and sid:
+        data = session.load(root, sid)
+        now = time.time()
+        pend = {k: v for k, v in (data.get("breaks") or {}).items()
+                if isinstance(v, dict) and now - (v.get("at") or 0) <= PENDING_MAX_AGE_S}
+        pend[call_key(event)] = {"at": now, "rules": noted}
+        data["breaks"] = pend
+        session.save(root, sid, data)
     return None
+
+
+def settle(root, event, ran):
+    # type: (Path, Dict[str, Any], bool) -> Optional[Dict[str, str]]
+    """PostToolUse (ran=True) / PostToolUseFailure (ran=False) for a call `check` noted.
+
+    {"warn": context, "notice": user line} once a break is recorded, else None."""
+    sid = event.get("session_id")
+    data = session.load(root, sid)
+    pend = data.get("breaks") or {}
+    entry = pend.pop(call_key(event), None)
+    if not isinstance(entry, dict):
+        return None
+    data["breaks"] = pend
+    session.save(root, sid, data)
+    if not ran:
+        return None
+    states = ledger.state(root)
+    warns, notices = [], []
+    for rid, how in entry.get("rules") or []:
+        r = states.get(rid)
+        if not r or r.get("status") != "live":
+            continue
+        s, promoted = ledger.add_strike(root, rid, "violation", who="agent", detail=how)
+        later = ("it is now confirmed: the next attempt will be blocked"
+                 if promoted or (s or {}).get("enforce") == "block"
+                 else "it reminds only (no confirmed block yet)")
+        warns.append("twice: that call broke {} \"{}\" (why: {}; agreed {} by {}): {}. It wasn't blocked because "
+                     "the rule wasn't confirmed yet; {}. Tell the user what you did and offer to undo it."
+                     .format(rid, r.get("what"), r.get("why"), (r.get("when") or "")[:10], r.get("who"), how, later))
+        notices.append("Claude broke \"{}\" ({}); {}".format(_quote(r.get("what"), 60), rid, later))
+    if not warns:
+        return None
+    return {"warn": "\n".join(warns), "notice": "twice: " + "; ".join(notices)}
