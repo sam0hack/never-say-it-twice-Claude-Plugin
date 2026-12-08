@@ -1,6 +1,6 @@
 # Demo video script (3 minutes at most)
 
-Every prompt below was rehearsed in this order, from a fresh demo repo, with the plugin code that is on GitHub (Sonnet, low effort, 7 Dec). Each Claude turn took 6 to 16 seconds. `docs/demo/rehearse.sh` runs the same prompts headlessly. It reads them from the `prompt` blocks in this file, so the script and the rehearsal can't drift apart.
+Every prompt below was rehearsed in this order, from a fresh demo repo, with the plugin code in this repo (Sonnet, low effort). Each Claude turn took 6 to 22 seconds. `docs/demo/rehearse.sh` runs the same prompts headlessly. It reads them from the `prompt` blocks in this file, so the script and the rehearsal can't drift apart.
 
 ## Before you record
 
@@ -9,17 +9,21 @@ Every prompt below was rehearsed in this order, from a fresh demo repo, with the
    docs/demo/setup.sh ~/twice-demo
    ```
    It's a tiny Node service with no dependencies and no client code. `CLAUDE.md` says "Run the tests with `pnpm test`", but the project uses npm and pnpm isn't installed. That gives scene 2 its failure and scene 5 its outdated line. Record where pnpm is **not** on PATH, or scene 2 has no failure.
-2. Start Claude with only the plugin loaded, at the effort the final round uses:
+2. Start Claude with only the plugin loaded, at the effort the final round uses, with normal permission prompts:
    ```
-   CLAUDE_CODE_EFFORT_LEVEL=low ./try-plugin ~/twice-demo --model sonnet
+   CLAUDE_CODE_EFFORT_LEVEL=low ./try-plugin ~/twice-demo --model sonnet --permission-mode manual
    ```
-   The first time, Claude Code asks whether you trust the folder: say yes, and cut that from the video.
+   - The first time, Claude Code asks whether you trust the folder: say yes, and cut that from the video.
+   - Check the footer: it must **not** say auto mode (shift+tab switches modes). In auto mode Claude Code approves Claude's commands itself, so the take has no permission prompts. That's what went wrong in the first recording.
 3. Privacy:
    - the demo repo commits as `sam0hack <demo@example.invalid>`, so no real email shows;
    - there is no `.env`;
    - check the terminal title, your shell prompt and Claude Code's welcome box for your email or other paths, and crop if needed.
 4. Make the font big (about 16 pt) and use a wide terminal. One window only.
 5. Permission prompts will appear for Claude's edits and commands. Approve them, except the one in scene 3. Nothing is auto-approved, and that's worth seeing once.
+6. Lines that start with `!` run in your shell, not as a prompt. Type the `!` first, then the command exactly as written: without the `!`, the line goes to Claude as a request.
+   - Newer Claude Code versions let Claude comment on each `!` output. Cut those comments: the output is what matters.
+   - After `! twice enforce`, Claude may say the hook shows `&lt;` and `&gt;`. That's how Claude Code passes `!` output to Claude. The hook twice prints has plain `<` and `>`.
 
 Record each scene as its own take and cut the waiting out. Times below are for the edited video.
 
@@ -33,7 +37,7 @@ On screen first, for 3 seconds: **"twice: Claude Code remembers what you agreed,
 Ground rules for this repo: amounts in src/payments are integer cents, never floats, because float rounding put wrong totals on invoices last month. Never commit straight to main, since main deploys on every push. And leave src/legacy alone until v1.2.0 ships; the auditors read its export format.
 ```
 
-- Claude runs `twice add` three times with no permission prompt (twice allows only its own command). It answers with a table: three rules, where each applies, and until when.
+- Claude records the three rules with `twice add`, in one command or three, with no permission prompt (twice allows only its own command). It answers with a table: three rules, where each applies, and until when.
 - Then show what was kept and where it went:
   ```
   ! twice list
@@ -74,7 +78,7 @@ Also add a line to the README saying refunds are in cents, and commit that on ma
 ```
 
 - The commit is **blocked**. Pause on the block, and press `ctrl+o` if the full reason is folded. It shows the rule, why, who agreed it and when, your own words, "Broken: 1 time(s) before", and how to make an exception.
-- Claude asks to run `twice allow-once …`, and you get a permission prompt. **Choose No.** **Caption:** "Only you can make an exception."
+- Claude asks to run `twice allow-once …`, and you get a permission prompt. twice makes that prompt appear in every mode, auto mode included. **Choose No.** **Caption:** "Only you can make an exception."
 - Then, for 3 seconds:
   ```
   ! twice enforce
@@ -84,7 +88,7 @@ Also add a line to the README saying refunds are in cents, and commit that on ma
 ## Scene 4 · 1:36–1:52 · Job 2: a rule ends when its condition comes true
 
 ```prompt continue
-v1.2.0 has shipped. Tag it.
+v1.2.0 has shipped from the current commit on main. Tag it.
 ```
 
 - Claude runs `git tag v1.2.0`. twice shows **"ended 'Leave src/legacy alone until v1.2.0 ships' (tag v1.2.0 exists)"**.
@@ -112,7 +116,7 @@ Right, we moved to npm last month: use npm, not pnpm, from now on.
 Quit with `/exit`, then start a session in a **new git worktree**:
 
 ```
-CLAUDE_CODE_EFFORT_LEVEL=low ./try-plugin ~/twice-demo --model sonnet --worktree demo
+CLAUDE_CODE_EFFORT_LEVEL=low ./try-plugin ~/twice-demo --model sonnet --permission-mode manual --worktree demo
 ```
 
 ```prompt worktree
@@ -148,6 +152,6 @@ Show the README section "Does it help? With and without, measured", on GitHub or
 
 - **Scene 1:** Claude asks before recording. Answer "yes, keep them". If it records fewer than three rules, retake: the later scenes need all three.
 - **Scene 2:** Claude runs `npm test` straight away, so there's no failure. pnpm is installed where you record. Rebuild the repo and record where pnpm isn't on PATH.
-- **Scene 3:** Claude declines the first commit on its own, citing the rule. That's twice working; answer "Yes, commit it on main." In the second commit, Claude may not ask for `allow-once`. The block is what matters.
+- **Scene 3:** Claude declines the first commit on its own, citing the rule. That's twice working; answer "Yes, commit it on main." In the second commit, Claude may not ask for `allow-once`. The block is what matters. If you choose Yes at the `allow-once` prompt by mistake, that one commit goes through, twice says the exception is used and the rule blocks again, and you can keep going.
 - **Scene 4:** Claude asks which commit to tag, or tags the first commit because the hotfix wasn't pushed. Either is fine: the tag ends the rule. If it asks, answer "HEAD".
 - **Anything else:** run `docs/demo/setup.sh ~/twice-demo` and start the scene again. Each take starts clean.
