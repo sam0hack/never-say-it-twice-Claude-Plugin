@@ -43,7 +43,10 @@ class GuardTests(unittest.TestCase):
                     "twice add --help 2>&1 | head -80", "twice --help 2>&1 | head -40; twice add --help 2>&1 | head -60",
                     OWN_BIN + " add --help 2>&1 | grep -i -B2 -A2 always",
                     "twice add --help 2>&1 || python3 " + OWN_BIN + " add --help",
-                    "python3 " + OWN_BIN + " add <<'EOF'\n{\"what\": \"x\"}\nEOF\necho \"exit=$?\""):
+                    "python3 " + OWN_BIN + " add <<'EOF'\n{\"what\": \"x\"}\nEOF\necho \"exit=$?\"",
+                    # several rules at once, one quoted heredoc each (seen live: refused, so Claude had to retry)
+                    "twice add <<'EOF'\n{}\nEOF\ntwice add <<'X'\n{}\nX",
+                    "twice add <<'EOF'\n{\"what\": \"$(id)\"}\nEOF\n\ntwice add <<'EOF'\n{}\nEOF\ntwice list"):
             self.assertTrue(is_own_command(cmd), cmd)
 
     def test_refused(self):
@@ -69,7 +72,12 @@ class GuardTests(unittest.TestCase):
             "twice add <<'EOF'\n{}\nEOF\ntwice list; rm -rf ~", "twice add <<'EOF'\n{}\nEOF\nls",
             "twice add '{}'\nrm -rf ~", "twice add '{}' ; rm -rf ~", "/tmp/x/bin/twice list",
             "python3 /tmp/x/bin/twice add '{}'", "python3 -c 'import os' " + OWN_BIN,
-            "twice add <<'EOF'\n{}\nEOF\ntwice add <<'X'\n{}\nX", "twice add <<'EOF'\n{}\n",
+            "twice add <<'EOF'\n{}\n",
+            "twice add <<'EOF'\n{}\nEOF\ntwice add <<X\n$(id)\nX",          # second delimiter unquoted
+            "twice add <<'EOF'\n{}\nEOF\ncat <<'X' | sh\n{}\nX",           # second heredoc isn't ours
+            "twice add <<'EOF'\n{}\nEOF\ntwice add <<'X'\n{}\n",            # second one never ends
+            "twice add <<'EOF'\n{}\nEOF\ntwice add <<'X'\n{}\nX\nrm -rf ~",
+            "twice add <<'A' <<'B'\n{}\nA\n{}\nB", "echo hi\necho there",
             "twice status\nrm -rf ~", "echo hi\ntwice list", "echo hi",
             "sudo twice status", "./twice status", "twice skip 'unterminated", "", None, 42,
         ]
