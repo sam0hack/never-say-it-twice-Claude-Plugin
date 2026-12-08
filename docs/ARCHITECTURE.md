@@ -162,7 +162,7 @@ solution/
 | `retire` | `ref`, `reason` (e.g. `until tag:v2.0.0 — tag exists`) | → retired |
 | `stale` | `ref`, `reason` (e.g. `package.json has no script "build:prod"`) | → stale (not surfaced, not enforced; listed by `twice review`). Never overrides retired or superseded |
 | `revive` | `ref`, `reason` | → live again (the user kept a stale or retired rule in `twice review`) |
-| `allow` | `ref`, `reason`, `who`, `session` | audit only. The user's one-session exception (`twice allow-once`). It is never auto-approved, so the user is always asked; the exception itself lives in the session file |
+| `allow` | `ref`, `reason`, `who`, `session` | audit only. The user's one-call exception (`twice allow-once`). Our hook always asks the user to approve it, even in auto mode. The exception lives in the session file and is used up once the call it let through has run |
 | `deny` | `ref`, `tool`, `input_hash`, `when` | audit only |
 | `skip` | `candidate`, `reason` | audit only (Claude said a spotted sentence wasn't a lasting rule) |
 
@@ -205,15 +205,17 @@ All hooks share these properties:
 
 1. **Own command** (`owncmd.py`):
    - A `Bash` call made only of plain `twice <subcommand> …` lines gets `permissionDecision: "allow"`, so recording never prompts the user.
-     - It may open one heredoc on the first line, either `twice add <<'EOF'` or `cat <<'EOF' | twice add`, and the delimiter must be quoted.
+     - A line may open a heredoc, either `twice add <<'EOF'` or `cat <<'EOF' | twice add`, and the delimiter must be quoted. Several may follow each other, one per rule (seen live: three rules said at once, in one command).
      - Or pass the JSON as one single-quoted argument, `twice add '{…}'` (it may span lines). That needs no temp file, for shells that can't create one for a heredoc (zsh in `claude plugin eval` runs: "can't create temp file for here document").
      - The command may be `twice`, our own `bin/twice` by full path, or `python3 <that path>`; the path must resolve to this plugin's own file.
      - The body ends at the first exact delimiter line, as in bash.
      - Outside quotes there must be no `;`, `&&`, `|`, `$`, backtick or redirect.
+   - `twice allow-once` (an exception to a confirmed rule) gets `permissionDecision: "ask"`, so the user is asked in every mode that asks at all. Seen live: auto mode approved it on Claude's word.
    - A twice *write* call in any other shape is denied with the exact form that works, so Claude retries at once. Live testing showed Claude otherwise hits a permission refusal with no hint, because Claude Code's own scanner flags JSON braces in an unapproved heredoc.
 2. **Breaks check** (`breaks.py`) against live rules:
    - `enforce == block` → `permissionDecision: "deny"` with the provenance block as `permissionDecisionReason`, and a `deny` event.
    - `enforce == inject` → allow, and note the break in the session file under the call's `tool_use_id` (a hash of the tool input if there's none). Nothing is written to the ledger yet: the call may still be refused by a permission prompt or the sandbox, or fail.
+   - A rule the user excepted with `twice allow-once` → allow, and note it the same way: the exception is used up once the call has run.
    - The branch is followed through a Bash command, segment by segment: `git checkout -b|-B`, `git switch [-c|-C]` and `git checkout <local branch>` change it for the segments after them.
 3. **Dead-end repeat:** the Bash stem matches a dead-end whose `fix` is known and that has already failed twice (confirmed) → deny with the lesson. Otherwise allow.
 
