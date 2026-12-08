@@ -12,8 +12,9 @@ whose `breaks` pattern matches is either:
 Dead-ends are only ever denied once confirmed: re-running a command that
 failed isn't "breaking a rule" (failures are counted in Step 8).
 
-A user-granted exception (`twice allow-once`, which needs the user's
-approval) lifts one rule for the rest of the session.
+A user-granted exception (`twice allow-once`, which always asks the user)
+lets one call that breaks the rule through, in that session. It is used up
+once that call has run (`settle`); a call that is refused or fails leaves it.
 """
 
 import hashlib
@@ -108,12 +109,13 @@ def check(root, event):
     call = call_from_event(root, event, need_branch)
     sid = event.get("session_id")
     exceptions = set((session.load(root, sid).get("exceptions") or {}).keys())
-    denies, noted = [], []
+    denies, noted, allowed = [], [], []
     for r in candidates:
-        if r["id"] in exceptions:
-            continue
         how = breaks.broken_by(r, call)
         if not how:
+            continue
+        if r["id"] in exceptions:
+            allowed.append(r["id"])
             continue
         if r["enforce"] == "block":
             digest = hashlib.sha256((call.get("command") or " ".join(call["paths"])).encode()).hexdigest()[:16]
@@ -124,12 +126,12 @@ def check(root, event):
         session.mark_used(root, [r["id"]])
     if denies:
         return {"deny": "\n\n".join(denies)}
-    if noted and sid:
+    if (noted or allowed) and sid:
         data = session.load(root, sid)
         now = time.time()
         pend = {k: v for k, v in (data.get("breaks") or {}).items()
                 if isinstance(v, dict) and now - (v.get("at") or 0) <= PENDING_MAX_AGE_S}
-        pend[call_key(event)] = {"at": now, "rules": noted}
+        pend[call_key(event)] = {"at": now, "rules": noted, "allowed": allowed}
         data["breaks"] = pend
         session.save(root, sid, data)
     return None
@@ -147,11 +149,20 @@ def settle(root, event, ran):
     if not isinstance(entry, dict):
         return None
     data["breaks"] = pend
+    exceptions = data.get("exceptions") or {}
+    used = [rid for rid in entry.get("allowed") or [] if rid in exceptions] if ran else []
+    for rid in used:
+        exceptions.pop(rid)
     session.save(root, sid, data)
     if not ran:
         return None
     states = ledger.state(root)
     warns, notices = [], []
+    for rid in used:
+        what = (states.get(rid) or {}).get("what")
+        warns.append("twice: that call used the user's one-time exception to {} \"{}\". The rule blocks "
+                     "again from now on.".format(rid, what))
+        notices.append("used the one-time exception to \"{}\" ({}); it blocks again".format(_quote(what, 60), rid))
     for rid, how in entry.get("rules") or []:
         r = states.get(rid)
         if not r or r.get("status") != "live":
