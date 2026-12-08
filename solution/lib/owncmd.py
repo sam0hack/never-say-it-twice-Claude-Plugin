@@ -9,12 +9,13 @@ between them, and a call may end in `2>&1` and one pipe into head, tail or grep
 (`twice add --help 2>&1 | head -60; echo "exit=$?"`). Claude writes them that way
 (seen in evals), and a refused call waits for an approval nobody may give.
 
-The first line may open one heredoc (`twice add <<'EOF'`, or
+A line may instead open one heredoc (`twice add <<'EOF'`, or
 `cat <<'EOF' | twice add`), and its delimiter must be quoted, so the shell
 never expands the body: it's plain data on stdin. The body ends at the first
 line that is exactly the delimiter, as in bash. A line that is the delimiter
-plus trailing spaces is refused as ambiguous. Lines after the heredoc must
-again be plain `twice` calls.
+plus trailing spaces is refused as ambiguous. After the body, the next line is
+checked the same way, so several rules can be added in one command, one
+heredoc each (seen live: three rules said at once).
 
 Anything else falls through to Claude Code's normal permission rules.
 """
@@ -161,27 +162,35 @@ def is_own_command(command):
     if "<<" not in command and "\n" in command.strip() and _plain_twice(command):
         return True  # one call whose single-quoted JSON argument spans lines
     lines = command.strip().split("\n")
-    first, rest = lines[0], lines[1:]
-    m = _CAT_START.match(first) or _START.match(first)
-    if m:
-        if not _plain_twice(m.group("head")):
-            return False
-        delim, dash = m.group("delim"), bool(m.group("dash"))
-        end = None
-        for i, line in enumerate(rest):
-            candidate = line.lstrip("\t") if dash else line
-            if candidate == delim:
-                end = i
-                break
-            if candidate.rstrip(" \t") == delim:
+    own, i = False, 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        if not line.strip():
+            continue
+        m = _CAT_START.match(line) or _START.match(line)
+        if m:
+            if not _plain_twice(m.group("head")):
                 return False
-        if end is None:
+            delim, dash = m.group("delim"), bool(m.group("dash"))
+            end = None
+            for j in range(i, len(lines)):
+                candidate = lines[j].lstrip("\t") if dash else lines[j]
+                if candidate == delim:
+                    end = j
+                    break
+                if candidate.rstrip(" \t") == delim:
+                    return False
+            if end is None:
+                return False
+            own, i = True, end + 1
+        elif "<<" in line:
             return False
-        rest = rest[end + 1:]
-    elif "<<" in first or not _plain_line(first):
-        return False
-    return all(not line.strip() or ("<<" not in line and (_plain_line(line) or _plain_echo(line)))
-               for line in rest)
+        elif _plain_line(line):
+            own = True
+        elif not (own and _plain_echo(line)):  # a plain echo only after an own call
+            return False
+    return own
 
 
 def is_malformed_write(command):
