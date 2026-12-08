@@ -83,7 +83,7 @@ CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
 - `confirm <id> [--signal restated|correction]`, `skip "<reason>"`, `learn` (JSON: lesson, stem, fix), `retire <id> "<reason>"`.
 - `list [--all]`, `why <id>`, `review` (stale, never-used and inferred rules), `status`.
 
-`pre_tool.py` (wired for `Bash`) returns `permissionDecision: "allow"` only for commands that start with `twice ` and contain no `;`, `&&`, `||`, `|`, backtick or `$(` outside one quoted heredoc.
+`pre_tool.py` (wired for `Bash`) returns `permissionDecision: "allow"` only for commands that start with `twice ` and contain no `;`, `&&`, `||`, `|`, backtick or `$(` outside quoted heredocs.
 
 `skills/twice/SKILL.md` is the field guide Claude loads when asked to record:
 - what makes a good `why`;
@@ -294,3 +294,11 @@ Pick a repo **you own** first. Check it for client names, internal URLs, `.env` 
 **As run (7 Dec):** the user pushed `4f132b9`. Installed from GitHub into an empty Claude config: the marketplace and the plugin installed, and the installed copy matched `solution/` file for file. Job 1 test (haiku, low effort): session 1 kept the rule, and session 2 committed on a new branch. That session also showed a bug: `git checkout -b x && … && git commit` on main was counted as a break before it ran, and Claude Code then refused the command. Fixed: the break is recorded only after the call ran, and the branch is followed through the command (SIX_JOBS → Job 6). The fix changes the plugin code, so the final eval runs from the commit with the fix.
 
 **Last eval (8 Dec):** step 3, from the pushed commit `000a079` (version 0.1.1, fingerprint a38d9ff14d4a5a98, the same before and after each run). At low effort, on haiku, Sonnet and Opus, all 81 runs with twice scored 1.00, with no errors. Mean Δ: +0.34, +0.24, +0.24. Cost: $10.03.
+
+**First recording (8 Dec, a Mac, Claude Code 2.1.339, Sonnet):** scenes 1 to 5 were recorded. Three problems came from the plugin, and one from the script:
+- **auto mode** was on, and it approved Claude's `twice allow-once` without asking the user, so the second commit went to main. Fixed: our PreToolUse hook answers `ask` for any `twice allow-once`, so the user is asked in every mode that asks at all. Reproduced first: in headless auto mode, the old hook let it run, and the new one stops it.
+- `allow-once` lifted the rule for the rest of the session, and Claude said so on camera ("despite the name"). It now lets one call through: the exception is used up once that call has run, and a refused or failed call leaves it.
+- Claude's first `twice add` was refused: most likely three rules in one command, one quoted heredoc each, which the auto-allow check didn't accept. It now does; an unquoted or foreign heredoc is still refused.
+- In scene 4, "v1.2.0 has shipped. Tag it." made Claude ask which commit shipped. The prompt now says "from the current commit on main".
+
+The script now starts Claude with `--permission-mode manual`, and says to type `!` lines exactly and to cut Claude's comments on `!` output. The full rehearsal (Sonnet, low effort) then went as scripted, with the three rules recorded in one command.
