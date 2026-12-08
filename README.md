@@ -117,7 +117,7 @@ Claude runs these for you. You can run them yourself too.
 | `twice confirm <id>` | the rule was said again: it is confirmed, and blocks if something concrete breaks it |
 | `twice retire <id> "<why>"`, `twice revive <id> "<why>"` | end a rule, or bring one back |
 | `twice skip "<why>"` | what sounded like a rule wasn't one |
-| `twice allow-once <id> "<why>"` | let a blocked rule through for the rest of this session; it always asks you |
+| `twice allow-once <id> "<why>"` | let one call that breaks a blocked rule through, in this session; it always asks you, even in auto mode |
 | `twice enforce [<id>] [--hook pre-push]` | print a git hook that backs confirmed rules outside Claude too |
 
 ### Backing a rule with a check
