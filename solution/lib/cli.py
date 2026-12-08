@@ -487,8 +487,9 @@ def _status_event(root, args, kind):
 
 
 def cmd_allow_once(root, args):
-    """A user-granted exception for the rest of this session. Never auto-approved
-    by our hook (see owncmd.SUBCOMMANDS), so the user is always asked."""
+    """A user-granted exception: the next call in this session that breaks the rule goes
+    through, then it blocks again (enforce.settle). Our hook always asks the user to approve
+    this command (hooks/pre_tool.py), even in auto mode."""
     states = ledger.state(root)
     rid = resolve_id(states, args.id)
     reason = " ".join(args.reason).strip()
@@ -504,7 +505,8 @@ def cmd_allow_once(root, args):
     session.save(root, sid, st)
     ledger.append(root, {"kind": "allow", "ref": rid, "reason": reason, "who": paths.user_name(root),
                          "session": sid})
-    print("twice: {} (\"{}\") won't block for the rest of this session: {}".format(rid, states[rid]["what"], reason))
+    print("twice: {} (\"{}\") won't block the next call that breaks it in this session; then it blocks "
+          "again. Reason: {}".format(rid, states[rid]["what"], reason))
     return 0
 
 
@@ -664,7 +666,7 @@ def parser():
         r = sub.add_parser(name, help=helptext)
         r.add_argument("id")
         r.add_argument("reason", nargs="*")
-    a = sub.add_parser("allow-once", help="the user allows a blocked rule for the rest of this session")
+    a = sub.add_parser("allow-once", help="the user lets one call that breaks a blocked rule through, in this session")
     a.add_argument("id")
     a.add_argument("reason", nargs="*")
     ls = sub.add_parser("list", help="live rules (--all for every state)")
