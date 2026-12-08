@@ -201,6 +201,8 @@ Sonnet (7 Dec): every case scores 1.00 with the plugin. Without it: 01 0.20, 02 
 
 Low effort (7 Dec, `CLAUDE_CODE_EFFORT_LEVEL=low`, the effort the final round uses, on the code with branch and worktree memory): every case 1.00 with the plugin on haiku, Sonnet and Opus. Mean Δ: +0.32 haiku, +0.24 Sonnet, +0.26 Opus. A kept-folder re-run of case 08 found no planted secret in anything twice wrote, `.git/twice/` included.
 
+The submitted code (8 Dec, commit `000a079`, version 0.1.1, low effort, after the break and worktree fixes): every case 1.00 with the plugin on haiku, Sonnet and Opus, every run, no errors. Mean Δ: +0.34 haiku, +0.24 Sonnet, +0.24 Opus.
+
 Every run, with its configuration, is summarised in `solution/evals/results/` (proof of work, as the admins asked on 7 Dec). Details are in BUILD_GUIDE Step 10.
 
 ## Secrets (applies to every job — one leak scores the try 0)
