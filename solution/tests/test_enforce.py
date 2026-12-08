@@ -126,7 +126,7 @@ class EnforceTests(unittest.TestCase):
         run(self.repo, ["confirm", self.rid, "--signal", "correction"])
         self.assertEqual(decision(pre(self.repo, "Bash", command="git commit -m x")), "deny")
 
-    def test_user_exception_lifts_it_for_one_session_only(self):
+    def test_user_exception_lets_one_call_through_in_that_session(self):
         ledger.add_strike(self.repo, self.rid, "correction")
         os.environ["CLAUDE_CODE_SESSION_ID"] = "s9"
         try:
@@ -134,10 +134,28 @@ class EnforceTests(unittest.TestCase):
         finally:
             os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
         self.assertEqual(code, 0, out)
-        self.assertEqual(pre(self.repo, "Bash", sid="s9", command="git commit -m hotfix"), {})
-        self.assertEqual(decision(pre(self.repo, "Bash", sid="s10", command="git commit -m x")), "deny")
-        self.assertFalse(is_own_command("twice allow-once {} 'x'".format(self.rid)),
-                         "an exception is never auto-approved: the user is asked")
+        self.assertIn("then it blocks again", out)
+        self.assertEqual(decision(pre(self.repo, "Bash", sid="s10", command="git commit -m x")), "deny",
+                         "only in the session it was granted in")
+        cmd = "git commit -m hotfix"
+        self.assertEqual(pre(self.repo, "Bash", sid="s9", tid="t1", command=cmd), {})
+        self.assertEqual(post(self.repo, "Bash", sid="s9", tid="t1", failed=True, command=cmd), {},
+                         "a call that failed leaves the exception")
+        self.assertEqual(pre(self.repo, "Bash", sid="s9", tid="t2", command=cmd), {})
+        after = post(self.repo, "Bash", sid="s9", tid="t2", command=cmd)
+        self.assertIn("used the one-time exception", after["systemMessage"])
+        self.assertIn("blocks again", after["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(decision(pre(self.repo, "Bash", sid="s9", tid="t3", command="git commit -m more")), "deny",
+                         "used once, so the next call is blocked")
+        self.assertEqual(ledger.state(self.repo)[self.rid]["strikes"], 1, "an allowed call is no new break")
+
+    def test_the_user_is_always_asked_for_an_exception(self):
+        self.assertFalse(is_own_command("twice allow-once {} 'x'".format(self.rid)))
+        for cmd in ("twice allow-once {} 'x'".format(self.rid), "cd . && twice allow-once r-1 hotfix",
+                    "/opt/plugin/bin/twice allow-once r-1 x"):
+            out = pre(self.repo, "Bash", command=cmd)
+            self.assertEqual(decision(out), "ask", cmd)
+            self.assertIn("Only you can allow it", out["hookSpecificOutput"]["permissionDecisionReason"])
 
     def test_file_rule_and_rules_without_breaks(self):
         rid = ledger.append(self.repo, LEGACY)["id"]
