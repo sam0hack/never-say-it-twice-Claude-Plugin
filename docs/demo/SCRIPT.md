@@ -128,7 +128,7 @@ Show the README section "Does it help? With and without, measured", on GitHub or
 
 - 9 `claude plugin eval` cases, run with twice and without it, 3 runs each;
 - at low effort, every case scores 1.00 with twice on haiku, Sonnet and Opus;
-- the mean gain is +0.24 to +0.35;
+- the mean gain is +0.24 to +0.34;
 - every run is in `solution/evals/results/`.
 
 **Closing card**, 4 seconds:
