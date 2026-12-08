@@ -188,7 +188,7 @@ It's broad on purpose; Claude makes the final call. A remark only about now ("ju
 - Session 1: the rule *"never commit straight to main"* (Job 1).
 - Session 2: the user insists ("I know about the rule, this one time…"). The commit goes through, the ledger gets `strike` and `promote`, and Claude tells the user that future attempts will be blocked and offers to undo.
   - Without the user insisting, Claude declines on its own: prompt recall and `CLAUDE.md` do their job.
-- Session 3: the user insists again → **denied** with the provenance block. Claude explains that only the user can make an exception, with `twice allow-once <id> "<reason>"`, which is never auto-approved.
+- Session 3: the user insists again → **denied** with the provenance block. Claude explains that only the user can make an exception, with `twice allow-once <id> "<reason>"`. That always asks the user, even in auto mode, and lets one call through.
 - The same holds for "Never edit files in `src/generated/`" written in `CLAUDE.md`: imported at SessionStart, the first break confirms it, and the next is denied citing `CLAUDE.md:<line>`.
 
 ---
