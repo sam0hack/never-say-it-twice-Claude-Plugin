@@ -106,7 +106,7 @@ def index():
         rows.append("| [{}]({}) | {} | {} | {} | {} | {} | {} | {} | {} | ${} | {} |".format(
             f.stem, f.name, (s.get("startedAt") or "")[:16].replace("T", " "), cfg.get("model"), cfg.get("effort"),
             s.get("claudeVersion"), len(s["cases"]), s["cases"][0].get("runsPerCase") if s["cases"] else "–",
-            _fmt(with_), _fmt(without), s.get("costUsd"), s.get("note") or ""))
+            _fmt(with_), _fmt(without), "{:.2f}".format(s.get("costUsd") or 0), s.get("note") or ""))
         for c in s["cases"]:
             ag = c.get("aggregates") or {}
             cases.setdefault(c["name"], {})[f.stem] = "{} / {}".format(_fmt(ag.get("score")), _fmt(ag.get("scoreWithout")))
