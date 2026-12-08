@@ -5,6 +5,9 @@ Bash:
   fallback) and allowed without a prompt.
 - A twice *write* call in an unsafe shape (chained, redirected, unquoted
   heredoc) is denied with the exact shape that works.
+- `twice allow-once` (an exception to a confirmed rule) always asks the user,
+  in every permission mode that asks at all: auto mode would otherwise approve
+  it on Claude's word (seen live).
 Bash / Edit / Write / MultiEdit / NotebookEdit:
 - If the call matches a rule's `breaks` pattern, `lib/enforce.py` either denies
   it (confirmed rule, with full provenance), or lets it through and notes the
@@ -13,6 +16,7 @@ Bash / Edit / Write / MultiEdit / NotebookEdit:
 Anything else: no opinion, so Claude Code's normal permission rules apply.
 """
 
+import re
 import sys
 from pathlib import Path
 
@@ -23,7 +27,11 @@ from lib.owncmd import is_malformed_write, is_own_command  # noqa: E402
 
 HOW_TO = ("twice: run `twice` as a Bash command of its own, nothing chained before it, with the JSON "
           "in a quoted heredoc:\ntwice add <<'EOF'\n{...}\nEOF\n"
-          "Other plain twice commands may follow on their own lines.")
+          "Other plain twice commands may follow on their own lines, and more rules each with "
+          "their own quoted heredoc.")
+ASK_USER = re.compile(r"\btwice\s+allow-once\b")
+ASK_REASON = ("twice: this makes an exception to a confirmed rule, for one call. "
+              "Only you can allow it: approve it only if you asked for it.")
 ENFORCED_TOOLS = ("Bash",) + enforce.FILE_TOOLS
 
 
@@ -35,6 +43,9 @@ def main(event):
     ledger.prepare(root)  # a checkout or a new worktree since the last hook: rules agreed elsewhere apply here too
     if tool == "Bash":
         command = (event.get("tool_input") or {}).get("command") or ""
+        if ASK_USER.search(command):
+            session.record_call(root, event.get("session_id"))  # so `twice allow-once` knows the session
+            return hookio.answer("PreToolUse", permissionDecision="ask", permissionDecisionReason=ASK_REASON)
         if is_own_command(command):
             session.record_call(root, event.get("session_id"))
             return hookio.answer(
